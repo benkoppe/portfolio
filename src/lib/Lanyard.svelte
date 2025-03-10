@@ -27,6 +27,23 @@
 	const minSpeed = 0;
 	const maxSpeed = 50;
 
+	// lookAt plugin from the plugin examples
+	injectPlugin<{
+		lookAt?: [number, number, number];
+	}>('lookAt', (args) => {
+		if (!isInstanceOf(args.ref, 'Object3D') || !args.props.lookAt) return;
+		useTask(
+			() => {
+				if (!args.props.lookAt) return;
+				args.ref.lookAt(args.props.lookAt[0], args.props.lookAt[1], args.props.lookAt[2]);
+			},
+			{
+				autoInvalidate: false
+			}
+		);
+		return { pluginProps: ['lookAt'] };
+	});
+
 	const { camera } = useThrelte();
 
 	interactivity();
@@ -261,23 +278,30 @@
 
 {#snippet lightformer(
 	color: string,
+	intensity: number,
 	position: [number, number, number],
 	rotation: [number, number, number],
 	scale: [number, number, number]
 )}
 	<T.Group {position} {rotation} {scale}>
 		{#snippet children()}
-			<T.Mesh>
-				<T.CircleGeometry />
-				<T.MeshBasicMaterial {color} side={DoubleSide} />
+			<T.Mesh lookAt={[0, 0, 0]}>
+				<T.PlaneGeometry />
+				<T.MeshBasicMaterial
+					{color}
+					side={DoubleSide}
+					oncreate={(ref) => {
+						ref.color.multiplyScalar(intensity);
+					}}
+				/>
 			</T.Mesh>
 		{/snippet}
 	</T.Group>
 {/snippet}
 
-<VirtualEnvironment resolution={1024}>
-	{@render lightformer('white', [0, -1, 5], [0, 0, Math.PI / 3], [100, 0.1, 1])}
-	{@render lightformer('white', [-1, -1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
-	{@render lightformer('white', [1, 1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
-	{@render lightformer('white', [-10, 0, 14], [0, Math.PI / 2, Math.PI / 3], [100, 10, 1])}
+<VirtualEnvironment resolution={256 * 10}>
+	{@render lightformer('white', 2, [0, -1, 5], [0, 0, Math.PI / 3], [100, 0.1, 1])}
+	{@render lightformer('white', 3, [-1, -1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
+	{@render lightformer('white', 3, [1, 1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
+	{@render lightformer('white', 10, [-10, 0, 14], [0, Math.PI / 2, Math.PI / 3], [100, 10, 1])}
 </VirtualEnvironment>
