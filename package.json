@@ -47,6 +47,7 @@
 		"@threlte/extras": "^9.0.1",
 		"@threlte/rapier": "^3.0.0",
 		"@types/three": "^0.174.0",
+		"meshline": "^3.3.1",
 		"three": "^0.174.0"
 	}
 }
