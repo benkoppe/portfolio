@@ -300,7 +300,7 @@
 	</T.Group>
 {/snippet}
 
-<VirtualEnvironment resolution={256 * 10}>
+<VirtualEnvironment resolution={256 * 5}>
 	{@render lightformer('white', 2, [0, -1, 5], [0, 0, Math.PI / 3], [100, 0.1, 1])}
 	{@render lightformer('white', 3, [-1, -1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
 	{@render lightformer('white', 3, [1, 1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
