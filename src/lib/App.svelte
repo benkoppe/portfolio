@@ -5,6 +5,8 @@
 	import { MeshLineGeometry, MeshLineMaterial } from 'meshline';
 
 	extend({ MeshLineGeometry, MeshLineMaterial });
+
+	let { isSmall }: { isSmall: boolean } = $props();
 </script>
 
 <div
@@ -12,7 +14,7 @@
 >
 	<Canvas>
 		<World gravity={[0, -60, 0]} framerate={100}>
-			<Lanyard />
+			<Lanyard {isSmall} cameraOffset={[isSmall ? 0 : -1, 0, 0]} />
 		</World>
 	</Canvas>
 </div>

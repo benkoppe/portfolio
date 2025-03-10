@@ -18,14 +18,12 @@
 		usePhysicsTask
 	} from '@threlte/rapier';
 	import { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat';
-	import {
-		Vector3,
-		RepeatWrapping,
-		CatmullRomCurve3,
-		Mesh,
-		DoubleSide,
-		MeshStandardMaterial
-	} from 'three';
+	import { Vector3, RepeatWrapping, CatmullRomCurve3, Mesh, DoubleSide } from 'three';
+
+	const {
+		isSmall,
+		cameraOffset = [0, 0, 0]
+	}: { isSmall: boolean; cameraOffset: [number, number, number] } = $props();
 
 	const minSpeed = 0;
 	const maxSpeed = 50;
@@ -212,7 +210,8 @@
 						dragged = new Vector3().copy(e.point).sub(vec.copy(cardTranslation));
 					}
 				}}
-				onpointerup={() => {
+				onpointerup={(e) => {
+					e.stopPropagation();
 					dragged = false;
 				}}
 			>
@@ -236,8 +235,10 @@
 				{#snippet linkButton(size: number, position: [number, number, number], url: string)}
 					<T.Mesh
 						{position}
-						onclick={() => {
-							window.open(url, '_blank', 'noopener,noreferrer');
+						onclick={(e) => {
+							if (!dragged) {
+								window.open(url, '_blank', 'noopener,noreferrer');
+							}
 						}}
 						onpointerenter={cursorLinkEnter}
 						onpointerleave={cursorLinkLeave}
@@ -263,7 +264,7 @@
 			attach="material"
 			color="white"
 			depthTest={false}
-			resolution={[1000, 1000]}
+			resolution={isSmall ? [1000, 2000] : [1000, 1000]}
 			useMap
 			map={texture}
 			repeat={[-3, 1]}
@@ -272,7 +273,10 @@
 	</T.Mesh>
 {/await}
 
-<T.PerspectiveCamera makeDefault position={[0, -1, 4.2]} />
+<T.PerspectiveCamera
+	makeDefault
+	position={[0 + cameraOffset[0], -1 + cameraOffset[1], 4.2 + cameraOffset[2]]}
+/>
 
 <T.AmbientLight intensity={0.5} />
 
