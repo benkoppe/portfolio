@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { T, useThrelte } from '@threlte/core';
+	import { T, useThrelte, injectPlugin, useTask, isInstanceOf } from '@threlte/core';
 	import {
 		useTexture,
 		Suspense,
@@ -8,7 +8,8 @@
 		useInteractivity,
 		VirtualEnvironment,
 		useCursor,
-		MeshDiscardMaterial
+		MeshDiscardMaterial,
+		OrbitControls
 	} from '@threlte/extras';
 	import {
 		useRopeJoint,
