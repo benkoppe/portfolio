@@ -2,7 +2,6 @@
 	import { T, useThrelte, injectPlugin, useTask, isInstanceOf } from '@threlte/core';
 	import {
 		useTexture,
-		Suspense,
 		useSuspense,
 		interactivity,
 		useInteractivity,
@@ -189,91 +188,90 @@
 	});
 </script>
 
-<Suspense>
-	{#await texture then texture}
-		<T.Group position={[0, 4, 0]}>
-			<RigidBody bind:rigidBody={fixed} type="fixed" {...segmentRigidBodyProps}></RigidBody>
+{#await texture then texture}
+	<T.Group position={[0, 4, 0]}>
+		<RigidBody bind:rigidBody={fixed} type="fixed" {...segmentRigidBodyProps}></RigidBody>
 
-			<RigidBody bind:rigidBody={j1} {...segmentRigidBodyProps}>
-				<Collider shape="ball" args={[0.1]} />
-			</RigidBody>
+		<RigidBody bind:rigidBody={j1} {...segmentRigidBodyProps}>
+			<Collider shape="ball" args={[0.1]} />
+		</RigidBody>
 
-			<RigidBody bind:rigidBody={j2} {...segmentRigidBodyProps}>
-				<Collider shape="ball" args={[0.1]} />
-			</RigidBody>
+		<RigidBody bind:rigidBody={j2} {...segmentRigidBodyProps}>
+			<Collider shape="ball" args={[0.1]} />
+		</RigidBody>
 
-			<RigidBody bind:rigidBody={j3} {...segmentRigidBodyProps}>
-				<Collider shape="ball" args={[0.1]} />
-			</RigidBody>
+		<RigidBody bind:rigidBody={j3} {...segmentRigidBodyProps}>
+			<Collider shape="ball" args={[0.1]} />
+		</RigidBody>
 
-			<RigidBody
-				bind:rigidBody={card}
-				{...segmentRigidBodyProps}
-				type={dragged ? 'kinematicPosition' : 'dynamic'}
-				oncreate={(ref) => {
-					ref.setTranslation({ x: Math.random() < 0.8 ? 4 : -4, y: 4, z: 0 }, false);
+		<RigidBody
+			bind:rigidBody={card}
+			{...segmentRigidBodyProps}
+			type={dragged ? 'kinematicPosition' : 'dynamic'}
+			oncreate={(ref) => {
+				ref.setTranslation({ x: Math.random() < 0.8 ? 4 : -4, y: 4, z: 0 }, false);
+			}}
+		>
+			<Collider shape="cuboid" args={[0.8, 1.125, 0.01]} density={20} />
+			<T.Group
+				scale={2.25}
+				position={[0, -1.19, -0.06]}
+				renderOrder={1}
+				onpointerover={() => (hovered = true)}
+				onpointerout={() => (hovered = false)}
+				onpointerdown={(e) => {
+					const cardTranslation = card?.translation();
+					if (cardTranslation) {
+						dragged = new Vector3().copy(e.point).sub(vec.copy(cardTranslation));
+					}
+				}}
+				onpointerup={(e) => {
+					e.stopPropagation();
+					dragged = false;
 				}}
 			>
-				<Collider shape="cuboid" args={[0.8, 1.125, 0.01]} density={20} />
-				<T.Group
-					scale={2.25}
-					position={[0, -1.19, -0.06]}
-					onpointerover={() => (hovered = true)}
-					onpointerout={() => (hovered = false)}
-					onpointerdown={(e) => {
-						const cardTranslation = card?.translation();
-						if (cardTranslation) {
-							dragged = new Vector3().copy(e.point).sub(vec.copy(cardTranslation));
-						}
-					}}
-					onpointerup={(e) => {
-						e.stopPropagation();
-						dragged = false;
-					}}
-				>
-					<Card />
+				<Card />
 
-					{#snippet linkButton(size: number, position: [number, number, number], url: string)}
-						<T.Mesh
-							{position}
-							onclick={() => {
-								if (!dragged) {
-									window.open(url, '_blank', 'noopener,noreferrer');
-								}
-							}}
-							onpointerenter={cursorLinkEnter}
-							onpointerleave={cursorLinkLeave}
-						>
-							<T.BoxGeometry args={[size, size, size]} />
-							<MeshDiscardMaterial />
-						</T.Mesh>
-					{/snippet}
+				{#snippet linkButton(size: number, position: [number, number, number], url: string)}
+					<T.Mesh
+						{position}
+						onclick={() => {
+							if (!dragged) {
+								window.open(url, '_blank', 'noopener,noreferrer');
+							}
+						}}
+						onpointerenter={cursorLinkEnter}
+						onpointerleave={cursorLinkLeave}
+					>
+						<T.BoxGeometry args={[size, size, size]} />
+						<MeshDiscardMaterial />
+					</T.Mesh>
+				{/snippet}
 
-					{@render linkButton(0.075, [-0.26, 0.13, 0], 'https://github.com/benkoppe/')}
-					{@render linkButton(0.075, [-0.17, 0.13, 0], 'https://go.thekoppe.com/linkedin')}
-					{@render linkButton(0.075, [-0.08, 0.13, 0], 'mailto:bek76@cornell.edu')}
+				{@render linkButton(0.075, [-0.26, 0.13, 0], 'https://github.com/benkoppe/')}
+				{@render linkButton(0.075, [-0.17, 0.13, 0], 'https://go.thekoppe.com/linkedin')}
+				{@render linkButton(0.075, [-0.08, 0.13, 0], 'mailto:bek76@cornell.edu')}
 
-					{@render linkButton(0.14, [0.08, 0.73, 0], 'https://github.com/benkoppe/OptiSpec')}
-					{@render linkButton(0.14, [0.24, 0.73, 0], 'https://go.thekoppe.com/beartrak')}
-				</T.Group>
-			</RigidBody>
-		</T.Group>
+				{@render linkButton(0.14, [0.08, 0.73, 0], 'https://github.com/benkoppe/OptiSpec')}
+				{@render linkButton(0.14, [0.24, 0.73, 0], 'https://go.thekoppe.com/beartrak')}
+			</T.Group>
+		</RigidBody>
+	</T.Group>
 
-		<T.Mesh bind:ref={band}>
-			<T.MeshLineGeometry attach="geometry" />
-			<T.MeshLineMaterial
-				attach="material"
-				color="white"
-				depthTest={false}
-				resolution={isSmall ? [1000, 2000] : [1000, 1000]}
-				useMap
-				map={texture}
-				repeat={[-3, 1]}
-				lineWidth={0.25}
-			/>
-		</T.Mesh>
-	{/await}
-</Suspense>
+	<T.Mesh bind:ref={band}>
+		<T.MeshLineGeometry attach="geometry" />
+		<T.MeshLineMaterial
+			attach="material"
+			color="white"
+			depthTest={true}
+			resolution={isSmall ? [1000, 2000] : [1000, 1000]}
+			useMap
+			map={texture}
+			repeat={[-3, 1]}
+			lineWidth={0.25}
+		/>
+	</T.Mesh>
+{/await}
 
 <T.PerspectiveCamera makeDefault position={[0, -0.8, 4.2]}></T.PerspectiveCamera>
 

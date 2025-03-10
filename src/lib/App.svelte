@@ -3,6 +3,7 @@
 	import { World } from '@threlte/rapier';
 	import Lanyard from './Lanyard.svelte';
 	import { MeshLineGeometry, MeshLineMaterial } from 'meshline';
+	import { Suspense } from '@threlte/extras';
 
 	extend({ MeshLineGeometry, MeshLineMaterial });
 
@@ -14,7 +15,9 @@
 >
 	<Canvas>
 		<World gravity={[0, -60, 0]} framerate={100}>
-			<Lanyard {isSmall} />
+			<Suspense>
+				<Lanyard {isSmall} />
+			</Suspense>
 		</World>
 	</Canvas>
 </div>
