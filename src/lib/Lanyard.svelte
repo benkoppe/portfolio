@@ -196,7 +196,7 @@
 				{...segmentRigidBodyProps}
 				type={dragged ? 'kinematicPosition' : 'dynamic'}
 				oncreate={(ref) => {
-					ref.setTranslation({ x: Math.random() < 0.7 ? 4 : -4, y: 4, z: 0 }, false);
+					ref.setTranslation({ x: Math.random() < 0.8 ? 4 : -4, y: 4, z: 0 }, false);
 				}}
 			>
 				<Collider shape="cuboid" args={[0.8, 1.125, 0.01]} density={20} />
