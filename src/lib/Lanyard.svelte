@@ -275,7 +275,7 @@
 
 <T.PerspectiveCamera
 	makeDefault
-	position={[0 + cameraOffset[0], -1 + cameraOffset[1], 4.2 + cameraOffset[2]]}
+	position={[0 + cameraOffset[0], -0.8 + cameraOffset[1], 4.2 + cameraOffset[2]]}
 />
 
 <T.AmbientLight intensity={0.5} />
