@@ -2,7 +2,7 @@
 	import { T, useThrelte } from '@threlte/core';
 	import {
 		useTexture,
-		useGltf,
+		Suspense,
 		useSuspense,
 		interactivity,
 		useInteractivity,
@@ -19,6 +19,8 @@
 	} from '@threlte/rapier';
 	import { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat';
 	import { Vector3, RepeatWrapping, CatmullRomCurve3, Mesh, DoubleSide } from 'three';
+
+	import Card from './Card.svelte';
 
 	const {
 		isSmall,
@@ -49,8 +51,6 @@
 	});
 
 	const suspend = useSuspense();
-
-	const gltf = suspend(useGltf('/card.glb'));
 	const texture = suspend(
 		useTexture('/lanyard.png', {
 			transform: (texture) => {
@@ -167,139 +167,123 @@
 		curve.points[2].copy(j1.userData.lerp);
 		curve.points[3].copy(fixed.translation());
 		//@ts-ignore checker doesn't know meshline
-		band.geometry.setPoints(curve.getPoints(99));
+		band.geometry.setPoints(curve.getPoints(32));
 		ang.copy(card.angvel());
 		rot.copy(card.rotation());
 		card.setAngvel({ x: ang.x, y: ang.y - rot.y * 0.25, z: ang.z }, false);
 	});
 </script>
 
-{#await Promise.all([gltf, texture]) then [gltf, texture]}
-	<T.Group position={[0, 4, 0]}>
-		<RigidBody bind:rigidBody={fixed} type="fixed" {...segmentRigidBodyProps}></RigidBody>
+<Suspense>
+	{#await texture then texture}
+		<T.Group position={[0, 4, 0]}>
+			<RigidBody bind:rigidBody={fixed} type="fixed" {...segmentRigidBodyProps}></RigidBody>
 
-		<RigidBody bind:rigidBody={j1} {...segmentRigidBodyProps}>
-			<Collider shape="ball" args={[0.1]} />
-		</RigidBody>
+			<RigidBody bind:rigidBody={j1} {...segmentRigidBodyProps}>
+				<Collider shape="ball" args={[0.1]} />
+			</RigidBody>
 
-		<RigidBody bind:rigidBody={j2} {...segmentRigidBodyProps}>
-			<Collider shape="ball" args={[0.1]} />
-		</RigidBody>
+			<RigidBody bind:rigidBody={j2} {...segmentRigidBodyProps}>
+				<Collider shape="ball" args={[0.1]} />
+			</RigidBody>
 
-		<RigidBody bind:rigidBody={j3} {...segmentRigidBodyProps}>
-			<Collider shape="ball" args={[0.1]} />
-		</RigidBody>
+			<RigidBody bind:rigidBody={j3} {...segmentRigidBodyProps}>
+				<Collider shape="ball" args={[0.1]} />
+			</RigidBody>
 
-		<RigidBody
-			bind:rigidBody={card}
-			{...segmentRigidBodyProps}
-			type={dragged ? 'kinematicPosition' : 'dynamic'}
-			oncreate={(ref) => {
-				ref.setTranslation({ x: Math.random() < 0.7 ? 4 : -4, y: 4, z: 0 }, false);
-			}}
-		>
-			<Collider shape="cuboid" args={[0.8, 1.125, 0.01]} density={20} />
-			<T.Group
-				scale={2.25}
-				position={[0, -1.2, -0.05]}
-				onpointerover={() => (hovered = true)}
-				onpointerout={() => (hovered = false)}
-				onpointerdown={(e) => {
-					const cardTranslation = card?.translation();
-					if (cardTranslation) {
-						dragged = new Vector3().copy(e.point).sub(vec.copy(cardTranslation));
-					}
-				}}
-				onpointerup={(e) => {
-					e.stopPropagation();
-					dragged = false;
+			<RigidBody
+				bind:rigidBody={card}
+				{...segmentRigidBodyProps}
+				type={dragged ? 'kinematicPosition' : 'dynamic'}
+				oncreate={(ref) => {
+					ref.setTranslation({ x: Math.random() < 0.7 ? 4 : -4, y: 4, z: 0 }, false);
 				}}
 			>
-				<T.Mesh geometry={gltf.nodes.card.geometry}>
-					<T.MeshPhysicalMaterial
-						map={gltf.materials.base.map}
-						map-anisotropy={16}
-						clearcoat={0.8}
-						clearcoatRoughness={0.15}
-						roughness={0.9}
-						metalness={0.8}
-					/>
-				</T.Mesh>
-				<T.Mesh
-					geometry={gltf.nodes.clip.geometry}
-					material={gltf.materials.metal}
-					material-roughness={0.3}
-				/>
-				<T.Mesh geometry={gltf.nodes.clamp.geometry} material={gltf.materials.metal} />
+				<Collider shape="cuboid" args={[0.8, 1.125, 0.01]} density={20} />
+				<T.Group
+					scale={2.25}
+					position={[0, -1.2, -0.05]}
+					onpointerover={() => (hovered = true)}
+					onpointerout={() => (hovered = false)}
+					onpointerdown={(e) => {
+						const cardTranslation = card?.translation();
+						if (cardTranslation) {
+							dragged = new Vector3().copy(e.point).sub(vec.copy(cardTranslation));
+						}
+					}}
+					onpointerup={(e) => {
+						e.stopPropagation();
+						dragged = false;
+					}}
+				>
+					<Card />
 
-				{#snippet linkButton(size: number, position: [number, number, number], url: string)}
-					<T.Mesh
-						{position}
-						onclick={() => {
-							if (!dragged) {
-								window.open(url, '_blank', 'noopener,noreferrer');
-							}
-						}}
-						onpointerenter={cursorLinkEnter}
-						onpointerleave={cursorLinkLeave}
-					>
-						<T.BoxGeometry args={[size, size, size]} />
-						<MeshDiscardMaterial />
-					</T.Mesh>
-				{/snippet}
+					{#snippet linkButton(size: number, position: [number, number, number], url: string)}
+						<T.Mesh
+							{position}
+							onclick={() => {
+								if (!dragged) {
+									window.open(url, '_blank', 'noopener,noreferrer');
+								}
+							}}
+							onpointerenter={cursorLinkEnter}
+							onpointerleave={cursorLinkLeave}
+						>
+							<T.BoxGeometry args={[size, size, size]} />
+							<MeshDiscardMaterial />
+						</T.Mesh>
+					{/snippet}
 
-				{@render linkButton(0.075, [-0.26, 0.13, 0], 'https://github.com/benkoppe/')}
-				{@render linkButton(0.075, [-0.17, 0.13, 0], 'https://go.thekoppe.com/linkedin')}
-				{@render linkButton(0.075, [-0.08, 0.13, 0], '')}
+					{@render linkButton(0.075, [-0.26, 0.13, 0], 'https://github.com/benkoppe/')}
+					{@render linkButton(0.075, [-0.17, 0.13, 0], 'https://go.thekoppe.com/linkedin')}
+					{@render linkButton(0.075, [-0.08, 0.13, 0], 'mailto:bek76@cornell.edu')}
 
-				{@render linkButton(0.14, [0.08, 0.73, 0], 'https://github.com/benkoppe/OptiSpec')}
-				{@render linkButton(0.14, [0.24, 0.73, 0], 'https://go.thekoppe.com/beartrak')}
-			</T.Group>
-		</RigidBody>
-	</T.Group>
+					{@render linkButton(0.14, [0.08, 0.73, 0], 'https://github.com/benkoppe/OptiSpec')}
+					{@render linkButton(0.14, [0.24, 0.73, 0], 'https://go.thekoppe.com/beartrak')}
+				</T.Group>
+			</RigidBody>
+		</T.Group>
 
-	<T.Mesh bind:ref={band}>
-		<T.MeshLineGeometry attach="geometry" />
-		<T.MeshLineMaterial
-			attach="material"
-			color="white"
-			depthTest={false}
-			resolution={isSmall ? [1000, 2000] : [1000, 1000]}
-			useMap
-			map={texture}
-			repeat={[-3, 1]}
-			lineWidth={0.25}
-		/>
-	</T.Mesh>
-{/await}
+		<T.Mesh bind:ref={band}>
+			<T.MeshLineGeometry attach="geometry" />
+			<T.MeshLineMaterial
+				attach="material"
+				color="white"
+				depthTest={false}
+				resolution={isSmall ? [1000, 2000] : [1000, 1000]}
+				useMap
+				map={texture}
+				repeat={[-3, 1]}
+				lineWidth={0.25}
+			/>
+		</T.Mesh>
+	{/await}
+</Suspense>
 
 <T.PerspectiveCamera
 	makeDefault
 	position={[0 + cameraOffset[0], -0.8 + cameraOffset[1], 4.2 + cameraOffset[2]]}
 />
 
-<T.AmbientLight intensity={0.5} />
-
 {#snippet lightformer(
 	color: string,
-	opacity: number,
 	position: [number, number, number],
 	rotation: [number, number, number],
 	scale: [number, number, number]
 )}
 	<T.Group {position} {rotation} {scale}>
 		{#snippet children()}
-			<T.Mesh lookAt={[0, 0, 0]}>
+			<T.Mesh>
 				<T.CircleGeometry />
-				<T.MeshBasicMaterial {color} side={DoubleSide} transparent {opacity} />
+				<T.MeshBasicMaterial {color} side={DoubleSide} />
 			</T.Mesh>
 		{/snippet}
 	</T.Group>
 {/snippet}
 
-<VirtualEnvironment>
-	{@render lightformer('white', 1, [0, -1, 5], [0, 0, Math.PI / 3], [100, 0.1, 1])}
-	{@render lightformer('white', 1, [-1, -1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
-	{@render lightformer('white', 1, [1, 1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
-	{@render lightformer('white', 1, [-10, 0, 14], [0, Math.PI / 2, Math.PI / 3], [100, 10, 1])}
+<VirtualEnvironment resolution={1024}>
+	{@render lightformer('white', [0, -1, 5], [0, 0, Math.PI / 3], [100, 0.1, 1])}
+	{@render lightformer('white', [-1, -1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
+	{@render lightformer('white', [1, 1, 1], [0, 0, Math.PI / 3], [100, 0.1, 1])}
+	{@render lightformer('white', [-10, 0, 14], [0, Math.PI / 2, Math.PI / 3], [100, 10, 1])}
 </VirtualEnvironment>
