@@ -202,7 +202,7 @@
 				<Collider shape="cuboid" args={[0.8, 1.125, 0.01]} density={20} />
 				<T.Group
 					scale={2.25}
-					position={[0, -1.2, -0.05]}
+					position={[0, -1.19, -0.06]}
 					onpointerover={() => (hovered = true)}
 					onpointerout={() => (hovered = false)}
 					onpointerdown={(e) => {
