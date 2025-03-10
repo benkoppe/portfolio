@@ -2,16 +2,15 @@
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';
 
-body {
-	background: linear-gradient(to bottom, #050505, #090909);
+html {
+	background: linear-gradient(to bottom, #020202, #050505);
+	height: 100%;
+	width: 100%;
 }
 
-html,
 body {
-	overscroll-behavior: none;
-	overflow: hidden;
-	position: fixed;
-	width: 100%;
 	height: 100%;
+	width: 100%;
+	overscroll-behavior: none;
 	touch-action: none;
 }
