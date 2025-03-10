@@ -7,8 +7,7 @@
 		useInteractivity,
 		VirtualEnvironment,
 		useCursor,
-		MeshDiscardMaterial,
-		OrbitControls
+		MeshDiscardMaterial
 	} from '@threlte/extras';
 	import {
 		useRopeJoint,
