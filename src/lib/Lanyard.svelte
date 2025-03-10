@@ -235,7 +235,7 @@
 				{#snippet linkButton(size: number, position: [number, number, number], url: string)}
 					<T.Mesh
 						{position}
-						onclick={(e) => {
+						onclick={() => {
 							if (!dragged) {
 								window.open(url, '_blank', 'noopener,noreferrer');
 							}
