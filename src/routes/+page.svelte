@@ -11,7 +11,3 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 <App {isSmall} />
-
-<div class="absolute">
-	<h1>Benjamin Koppe yea fr</h1>
-</div>
