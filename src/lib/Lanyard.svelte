@@ -22,10 +22,7 @@
 
 	import Card from './Card.svelte';
 
-	const {
-		isSmall,
-		cameraOffset = [0, 0, 0]
-	}: { isSmall: boolean; cameraOffset: [number, number, number] } = $props();
+	const { isSmall }: { isSmall: boolean } = $props();
 
 	const minSpeed = 0;
 	const maxSpeed = 50;
@@ -260,10 +257,7 @@
 	{/await}
 </Suspense>
 
-<T.PerspectiveCamera
-	makeDefault
-	position={[0 + cameraOffset[0], -0.8 + cameraOffset[1], 4.2 + cameraOffset[2]]}
-/>
+<T.PerspectiveCamera makeDefault position={[0, -0.8, 4.2]}></T.PerspectiveCamera>
 
 {#snippet lightformer(
 	color: string,

@@ -14,7 +14,7 @@
 >
 	<Canvas>
 		<World gravity={[0, -60, 0]} framerate={100}>
-			<Lanyard {isSmall} cameraOffset={[isSmall ? 0 : -1, 0, 0]} />
+			<Lanyard {isSmall} />
 		</World>
 	</Canvas>
 </div>
