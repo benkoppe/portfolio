@@ -262,6 +262,9 @@
 					e.stopPropagation();
 					dragged = false;
 				}}
+				onpointermove={(e) => {
+					e.stopPropagation();
+				}}
 			>
 				<Card />
 
