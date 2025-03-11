@@ -17,7 +17,15 @@
 		usePhysicsTask
 	} from '@threlte/rapier';
 	import { RigidBody as RapierRigidBody } from '@dimforge/rapier3d-compat';
-	import { Vector3, RepeatWrapping, CatmullRomCurve3, Mesh, DoubleSide } from 'three';
+	import {
+		Vector3,
+		Vector2,
+		RepeatWrapping,
+		CatmullRomCurve3,
+		Mesh,
+		DoubleSide,
+		PerspectiveCamera
+	} from 'three';
 
 	import Card from './Card.svelte';
 
@@ -49,6 +57,7 @@
 	const { pointer } = useInteractivity();
 
 	let dragged: Vector3 | false = $state(false);
+	let draggedFar = $state(false);
 	let hovered = $state(false);
 
 	const { onPointerEnter: cursorLinkEnter, onPointerLeave: cursorLinkLeave } = useCursor(
@@ -136,11 +145,16 @@
 			dir.copy(vec).sub($camera.position).normalize();
 			vec.add(dir.multiplyScalar($camera.position.length()));
 			if (card) {
+				const nextTranslation = [vec.x - drag.x, vec.y - drag.y, vec.z - drag.z];
 				card.setNextKinematicTranslation({
-					x: vec.x - drag.x,
-					y: vec.y - drag.y,
-					z: vec.z - drag.z
+					x: nextTranslation[0],
+					y: nextTranslation[1],
+					z: nextTranslation[2]
 				});
+				if (Math.abs(nextTranslation[0]) > 0.1 || Math.abs(nextTranslation[1] + 0.9) > 0.1) {
+					// special logic to decide if you dragged the card too far, and disable the link buttons
+					draggedFar = true;
+				}
 			}
 		}
 
@@ -222,6 +236,7 @@
 					const cardTranslation = card?.translation();
 					if (cardTranslation) {
 						dragged = new Vector3().copy(e.point).sub(vec.copy(cardTranslation));
+						draggedFar = false;
 					}
 				}}
 				onpointerup={(e) => {
@@ -235,8 +250,8 @@
 					<T.Mesh
 						{position}
 						onclick={() => {
-							if (!dragged) {
-								window.open(url, '_blank', 'noopener,noreferrer');
+							if (!draggedFar) {
+								window.open(url, '_blank');
 							}
 						}}
 						onpointerenter={cursorLinkEnter}
