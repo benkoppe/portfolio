@@ -10,9 +10,7 @@
 	let { isSmall }: { isSmall: boolean } = $props();
 </script>
 
-<div
-	class="relative z-0 flex h-[100dvh] w-full origin-center scale-100 transform items-center justify-center"
->
+<div class="z-1000 h-full w-full select-none">
 	<Canvas>
 		<World gravity={[0, -60, 0]} framerate={100}>
 			<Suspense>
