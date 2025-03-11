@@ -12,5 +12,5 @@
 <svelte:window bind:innerWidth={windowWidth} />
 
 <div class="relative z-0 flex h-[100dvh] w-full origin-center items-center justify-center">
-	<LanyardApp {isSmall} cameraCenterPercentage={isSmall ? [0.5, 0.5] : [0.4, 0.5]} />
+	<LanyardApp {isSmall} cameraCenterPercentage={isSmall ? [0.5, 0.5] : [0.5, 0.5]} />
 </div>
