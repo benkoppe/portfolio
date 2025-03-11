@@ -3,7 +3,7 @@
 @plugin '@tailwindcss/typography';
 
 html {
-	background: linear-gradient(to bottom, #020202, #050505);
+	background: linear-gradient(to bottom, #020202, #070707);
 	height: 100%;
 	width: 100%;
 }
