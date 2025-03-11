@@ -289,6 +289,8 @@
 
 <T.PerspectiveCamera makeDefault position={[0, -0.8, 4.2]}></T.PerspectiveCamera>
 
+<T.AmbientLight intensity={0.3} />
+
 {#snippet lightformer(
 	color: string,
 	intensity: number,
