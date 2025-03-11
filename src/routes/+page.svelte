@@ -14,12 +14,12 @@
 <div class="relative z-0 flex h-[100dvh] w-full origin-center items-center justify-center">
 	<LanyardApp
 		isSmall={isSmall ?? false}
-		cameraCenterPercentage={(isSmall ?? false) ? [0.5, 0.5] : [0.4, 0.5]}
+		cameraCenterPercentage={(isSmall ?? false) ? [0.5, 0.5] : [0.35, 0.5]}
 	/>
 
 	{#if !(isSmall ?? true)}
 		<article
-			class="items-left prose absolute inset-0 z-0 mt-10 ml-[53%] flex w-[370px] flex-col justify-center text-left text-gray-200 select-text"
+			class="items-left prose absolute inset-0 z-0 mt-10 ml-[calc(50%+40px)] flex w-[370px] flex-col justify-center text-left text-gray-200 select-text"
 		>
 			<span class="text-2xl font-bold">Student, builder, researcher</span>
 			<section class="mt-3 ml-8">
@@ -34,11 +34,12 @@
 				</ul>
 			</section>
 			<span
-				>I truly believe that any field is in reach. The hardest part about any project really is
+				>I truly believe that anything is in reach. The hardest part about any project really is
 				getting started!</span
 			>
-			<br />
-			<span>Please check out my work and reach out &mdash; I'd love to speak with you!</span>
+			<span class="mt-5"
+				>Please check out my work and reach out &mdash; I'd love to speak with you!</span
+			>
 		</article>
 	{/if}
 </div>
