@@ -29,7 +29,10 @@
 
 	import Card from './Card.svelte';
 
-	const { isSmall }: { isSmall: boolean } = $props();
+	const {
+		isSmall,
+		cameraCenterPercentage = [0.5, 0.5]
+	}: { isSmall: boolean; cameraCenterPercentage: [number, number] } = $props();
 
 	const minSpeed = 0;
 	const maxSpeed = 50;
@@ -52,6 +55,7 @@
 	});
 
 	const { camera } = useThrelte();
+	let perspectiveCamera: PerspectiveCamera | undefined = $state();
 
 	interactivity();
 	const { pointer } = useInteractivity();
@@ -59,6 +63,21 @@
 	let dragged: Vector3 | false = $state(false);
 	let draggedFar = $state(false);
 	let hovered = $state(false);
+
+	$effect(() => {
+		if (perspectiveCamera === undefined) return;
+
+		const viewSize = new Vector2();
+		perspectiveCamera.getViewSize(10, viewSize);
+		perspectiveCamera.setViewOffset(
+			viewSize.x,
+			viewSize.y,
+			(0.5 - cameraCenterPercentage[0]) * viewSize.x,
+			(0.5 - cameraCenterPercentage[1]) * viewSize.y,
+			viewSize.x,
+			viewSize.y
+		);
+	});
 
 	const { onPointerEnter: cursorLinkEnter, onPointerLeave: cursorLinkLeave } = useCursor(
 		'pointer',
@@ -287,7 +306,7 @@
 	</T.Mesh>
 {/await}
 
-<T.PerspectiveCamera makeDefault position={[0, -0.8, 4.2]}></T.PerspectiveCamera>
+<T.PerspectiveCamera makeDefault position={[0, -0.8, 4.2]} bind:ref={perspectiveCamera} }} />
 
 <T.AmbientLight intensity={0.3} />
 

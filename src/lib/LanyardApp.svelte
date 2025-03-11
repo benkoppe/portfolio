@@ -7,14 +7,17 @@
 
 	extend({ MeshLineGeometry, MeshLineMaterial });
 
-	let { isSmall }: { isSmall: boolean } = $props();
+	let {
+		isSmall,
+		cameraCenterPercentage = [0.5, 0.5]
+	}: { isSmall: boolean; cameraCenterPercentage: [number, number] } = $props();
 </script>
 
-<div class="z-1000 h-full w-full select-none">
+<div class="relative z-1000 h-full w-full">
 	<Canvas>
 		<World gravity={[0, -60, 0]} framerate={100}>
 			<Suspense>
-				<Lanyard {isSmall} />
+				<Lanyard {isSmall} {cameraCenterPercentage} />
 			</Suspense>
 		</World>
 	</Canvas>
