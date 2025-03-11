@@ -1,5 +1,5 @@
 <script lang="ts">
-	import App from '$lib/App.svelte';
+	import LanyardApp from '$lib/LanyardApp.svelte';
 
 	let windowWidth: number | undefined = $state();
 	let isSmall = $derived.by(() => {
