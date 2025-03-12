@@ -271,6 +271,7 @@
 					if (cardTranslation) {
 						dragged = new Vector3().copy(e.point).sub(vec.copy(cardTranslation));
 						draggedFar = false;
+						pointerNeedsUpdate = false;
 					}
 				}}
 				onpointerup={(e) => {
