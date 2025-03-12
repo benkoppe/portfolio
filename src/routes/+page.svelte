@@ -34,8 +34,8 @@
 				</ul>
 			</section>
 			<span
-				>I truly believe that any field, idea, or project is in reach. The hardest part about any
-				project really is getting started!</span
+				>I truly believe that any field, idea, or project is in reach. The hardest part really is
+				getting started!</span
 			>
 			<span class="mt-5"
 				>Please check out my work and reach out &mdash; I'd love to speak with you!</span
