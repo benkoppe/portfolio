@@ -299,7 +299,12 @@
 			>
 				<Card />
 
-				{#snippet linkButton(size: number, position: [number, number, number], url: string)}
+				{#snippet linkButton(
+					size: number | [number, number],
+					position: [number, number, number],
+					url: string
+				)}
+					{@const size2d = Array.isArray(size) ? size : [size, size]}
 					<T.Mesh
 						{position}
 						onpointerup={() => {
@@ -318,15 +323,20 @@
 							hovered = true;
 						}}
 					>
-						<T.BoxGeometry args={[size, size, size]} />
+						<T.BoxGeometry args={[size2d[0], size2d[1], 0.05]} />
 						<MeshDiscardMaterial />
 					</T.Mesh>
 				{/snippet}
 
+				<!-- Socials -->
 				{@render linkButton(0.075, [-0.26, 0.13, 0], 'https://github.com/benkoppe/')}
 				{@render linkButton(0.075, [-0.17, 0.13, 0], 'https://go.thekoppe.com/linkedin')}
 				{@render linkButton(0.075, [-0.08, 0.13, 0], 'mailto:bek76@cornell.edu')}
 
+				<!-- Resume -->
+				{@render linkButton([0.12, 0.25], [0.25, 0.16, 0], 'https://go.thekoppe.com/resume')}
+
+				<!-- Projects -->
 				{@render linkButton(0.14, [0.08, 0.73, 0], 'https://github.com/benkoppe/OptiSpec')}
 				{@render linkButton(0.14, [0.24, 0.73, 0], 'https://go.thekoppe.com/beartrak')}
 			</T.Group>
