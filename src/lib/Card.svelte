@@ -32,13 +32,36 @@
 		};
 	};
 
+	function expandTexture(
+		texture: THREE.Texture,
+		targetWidth: number,
+		targetHeight: number,
+		fillColor: string = '#FFFFFF'
+	): THREE.Texture {
+		const img = texture.image;
+
+		const canvas = document.createElement('canvas');
+		canvas.width = targetWidth;
+		canvas.height = targetHeight;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return texture;
+
+		ctx.fillStyle = fillColor;
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+		ctx.drawImage(img, 0, 0);
+
+		texture.image = canvas;
+		texture.needsUpdate = true;
+		return texture;
+	}
+
 	const dracoLoader = useDraco();
 	const gltf = suspend(useGltf<GLTFResult>('/card.glb', { dracoLoader }));
 	const cardImage = suspend(
 		useTexture('/card.png', {
 			transform: (texture) => {
 				texture.flipY = false;
-				return texture;
+				return expandTexture(texture, 1025, 1025, '#090A0A');
 			}
 		})
 	);
