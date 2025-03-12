@@ -6,7 +6,6 @@
 		interactivity,
 		useInteractivity,
 		VirtualEnvironment,
-		useCursor,
 		MeshDiscardMaterial
 	} from '@threlte/extras';
 	import {
@@ -24,7 +23,8 @@
 		CatmullRomCurve3,
 		Mesh,
 		DoubleSide,
-		PerspectiveCamera
+		PerspectiveCamera,
+		Group
 	} from 'three';
 
 	import Card from './Card.svelte';
@@ -58,11 +58,13 @@
 	let perspectiveCamera: PerspectiveCamera | undefined = $state();
 
 	interactivity();
-	const { pointer } = useInteractivity();
+	const { pointer, raycaster } = useInteractivity();
 
 	let dragged: Vector3 | false = $state(false);
 	let draggedFar = $state(false);
 	let hovered = $state(false);
+	let hoveredLink = $state(false);
+	let pointerNeedsUpdate = $state(false);
 
 	$effect(() => {
 		if (perspectiveCamera === undefined) return;
@@ -79,15 +81,15 @@
 		);
 	});
 
-	const { onPointerEnter: cursorLinkEnter, onPointerLeave: cursorLinkLeave } = useCursor(
-		'pointer',
-		'grab'
-	);
-
 	$effect(() => {
 		if (hovered) {
 			document.body.style.cursor = dragged ? 'grabbing' : 'grab';
-			return () => void (document.body.style.cursor = 'auto');
+		} else {
+			if (hoveredLink) {
+				document.body.style.cursor = 'pointer';
+			} else {
+				document.body.style.cursor = 'auto';
+			}
 		}
 	});
 
@@ -112,6 +114,8 @@
 	let j2: RapierRigidBody | undefined = $state();
 	let j3: RapierRigidBody | undefined = $state();
 	let card: RapierRigidBody | undefined = $state();
+
+	let cardObject: Group | undefined = $state();
 
 	let curve = $state(
 		new CatmullRomCurve3([new Vector3(), new Vector3(), new Vector3(), new Vector3()])
@@ -183,7 +187,8 @@
 			j2 === undefined ||
 			j3 === undefined ||
 			card === undefined ||
-			band === undefined
+			band === undefined ||
+			cardObject === undefined
 		)
 			return;
 
@@ -217,6 +222,15 @@
 		ang.copy(card.angvel());
 		rot.copy(card.rotation());
 		card.setAngvel({ x: ang.x, y: ang.y - rot.y * 0.25, z: ang.z }, false);
+
+		if (pointerNeedsUpdate) {
+			const object = raycaster.intersectObject(cardObject);
+			if (object.length === 0) {
+				hovered = false;
+				hoveredLink = false;
+				pointerNeedsUpdate = false;
+			}
+		}
 	});
 </script>
 
@@ -246,6 +260,7 @@
 		>
 			<Collider shape="cuboid" args={[0.8, 1.125, 0.01]} density={20} />
 			<T.Group
+				bind:ref={cardObject}
 				scale={2.25}
 				position={[0, -1.19, -0.06]}
 				renderOrder={1}
@@ -261,6 +276,8 @@
 				onpointerup={(e) => {
 					e.stopPropagation();
 					dragged = false;
+					draggedFar = false;
+					pointerNeedsUpdate = true;
 				}}
 				onpointermove={(e) => {
 					e.stopPropagation();
@@ -271,13 +288,21 @@
 				{#snippet linkButton(size: number, position: [number, number, number], url: string)}
 					<T.Mesh
 						{position}
-						onclick={() => {
+						onpointerup={() => {
 							if (!draggedFar) {
 								window.open(url, '_blank');
 							}
 						}}
-						onpointerenter={cursorLinkEnter}
-						onpointerleave={cursorLinkLeave}
+						onpointerover={(e) => {
+							e.stopPropagation();
+							hoveredLink = true;
+						}}
+						onpointerout={() => {
+							hoveredLink = false;
+						}}
+						onpointerdown={() => {
+							hovered = true;
+						}}
 					>
 						<T.BoxGeometry args={[size, size, size]} />
 						<MeshDiscardMaterial />
