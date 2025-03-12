@@ -28,6 +28,7 @@
 	} from 'three';
 
 	import Card from './Card.svelte';
+	import { onMount } from 'svelte';
 
 	const {
 		isSmall,
@@ -232,6 +233,20 @@
 			}
 		}
 	});
+
+	function releaseCard() {
+		dragged = false;
+		draggedFar = false;
+		pointerNeedsUpdate = true;
+	}
+
+	onMount(() => {
+		document.addEventListener('mouseleave', releaseCard);
+
+		return () => {
+			document.removeEventListener('mouseleave', releaseCard);
+		};
+	});
 </script>
 
 {#await texture then texture}
@@ -276,9 +291,7 @@
 				}}
 				onpointerup={(e) => {
 					e.stopPropagation();
-					dragged = false;
-					draggedFar = false;
-					pointerNeedsUpdate = true;
+					releaseCard();
 				}}
 				onpointermove={(e) => {
 					e.stopPropagation();
