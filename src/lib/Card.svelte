@@ -3,7 +3,7 @@
 
 	import type { Snippet } from 'svelte';
 	import { T, type Props } from '@threlte/core';
-	import { useGltf, useSuspense } from '@threlte/extras';
+	import { useGltf, useTexture, useDraco, useSuspense } from '@threlte/extras';
 
 	let {
 		fallback,
@@ -32,7 +32,16 @@
 		};
 	};
 
-	const gltf = suspend(useGltf<GLTFResult>('/card.glb', {}));
+	const dracoLoader = useDraco();
+	const gltf = suspend(useGltf<GLTFResult>('/card.glb', { dracoLoader }));
+	const cardImage = suspend(
+		useTexture('/card.png', {
+			transform: (texture) => {
+				texture.flipY = false;
+				return texture;
+			}
+		})
+	);
 </script>
 
 <!--
@@ -43,12 +52,12 @@ Command: npx @threlte/gltf@3.0.0 static/card.glb --transform --types --suspense 
 {/* @ts-ignore */ null}
 
 <T.Group bind:ref dispose={false} {...props}>
-	{#await gltf}
+	{#await Promise.all([gltf, cardImage])}
 		{@render fallback?.()}
-	{:then gltf}
+	{:then [gltf, cardImage]}
 		<T.Mesh geometry={gltf.nodes.card.geometry}>
 			<T.MeshPhysicalMaterial
-				map={gltf.materials.base.map}
+				map={cardImage}
 				map-anisotropy={16}
 				clearcoat={0.8}
 				clearcoatRoughness={0.15}
