@@ -4,7 +4,7 @@
 </script>
 
 <head>
-	<title>Ben Koppe • 2ben.dev</title>
+	<title>Ben Koppe • thekoppe.com</title>
 </head>
 
 {@render children()}
