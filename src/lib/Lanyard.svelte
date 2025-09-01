@@ -302,7 +302,8 @@
 				{#snippet linkButton(
 					size: number | [number, number],
 					position: [number, number, number],
-					url: string
+					url: string,
+					debug: boolean = false
 				)}
 					{@const size2d = Array.isArray(size) ? size : [size, size]}
 					<T.Mesh
@@ -324,7 +325,11 @@
 						}}
 					>
 						<T.BoxGeometry args={[size2d[0], size2d[1], 0.05]} />
-						<MeshDiscardMaterial />
+						{#if !debug}
+							<MeshDiscardMaterial />
+						{:else}
+							<T.MeshStandardMaterial opacity={0.5} transparent />
+						{/if}
 					</T.Mesh>
 				{/snippet}
 
