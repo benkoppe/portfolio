@@ -21,24 +21,26 @@
 		<article
 			class="items-left prose absolute inset-0 z-0 mt-10 ml-[calc(50%+40px)] flex w-[370px] flex-col justify-center text-left text-gray-200 select-text"
 		>
-			<span class="text-2xl font-bold">Student, builder, researcher</span>
-			<section class="mt-3 ml-8">
+			<span class="text-2xl font-bold">Builder, student, researcher</span>
+			<section class="mt-4 ml-6">
 				<span class="">I have experience in:</span>
-				<ul>
-					<li>App development</li>
-					<li>Web development</li>
+				<ul class="ml-2">
+					<li>Full-stack web & app development</li>
+					<li>Backend design & automated deployment</li>
 					<li>Machine learning</li>
-					<li>Computational chemistry</li>
-					<li>Bioinformatics</li>
+					<li>Computational quantum chemistry</li>
 					<li>And more!</li>
 				</ul>
 			</section>
 			<span
-				>I truly believe that any field, idea, or project is in reach. The hardest part really is
-				getting started!</span
+				>I believe that the only way to learn is by doing. Every new experience or project is but an
+				excuse to solve a new & different problem.</span
 			>
 			<span class="mt-5"
 				>Please check out my work and reach out &mdash; I'd love to speak with you!</span
+			>
+			<span class="mt-5 text-[0.7rem] opacity-50"
+				>3D card adapted from Vercel. <br /> ( Reimagined in Svelte with some special features :D )</span
 			>
 		</article>
 	{/if}
