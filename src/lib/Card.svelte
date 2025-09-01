@@ -58,10 +58,10 @@
 	const dracoLoader = useDraco();
 	const gltf = suspend(useGltf<GLTFResult>('/card.glb', { dracoLoader }));
 	const cardImage = suspend(
-		useTexture('/card.png', {
+		useTexture('/card.webp', {
 			transform: (texture) => {
 				texture.flipY = false;
-				return expandTexture(texture, 1025, 1025, '#090A0A');
+				return expandTexture(texture, 1025 * 3, 1025 * 3, '#090A0A');
 			}
 		})
 	);
