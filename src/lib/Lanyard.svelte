@@ -339,12 +339,13 @@
 				{@render linkButton(0.075, [-0.08, 0.13, 0], 'mailto:bek76@cornell.edu')}
 
 				<!-- Resume -->
-				{@render linkButton([0.12, 0.25], [0.25, 0.16, 0], 'https://go.thekoppe.com/resume')}
+				{@render linkButton([0.12, 0.22], [0.255, 0.19, 0], 'https://go.thekoppe.com/resume')}
 
 				<!-- Projects -->
-				{@render linkButton(0.14, [-0.085, 0.73, 0], 'https://github.com/benkoppe/OptiSpec')}
-				{@render linkButton(0.14, [0.08, 0.73, 0], 'https://go.thekoppe.com/beartrak')}
-				{@render linkButton(0.14, [0.24, 0.73, 0], 'https://mockspeed.io')}
+				{@render linkButton(0.14, [-0.245, 0.725, 0], 'https://github.com/benkoppe/OptiSpec')}
+				{@render linkButton(0.14, [-0.085, 0.725, 0], 'https://go.thekoppe.com/beartrak')}
+				{@render linkButton(0.14, [0.085, 0.725, 0], 'https://mockspeed.io')}
+				{@render linkButton(0.14, [0.252, 0.725, 0], 'https://head.surf')}
 			</T.Group>
 		</RigidBody>
 	</T.Group>
