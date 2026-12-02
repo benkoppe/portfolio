@@ -7,7 +7,8 @@
     "build": "astro build",
     "preview": "astro preview",
     "check": "tsc --noEmit",
-    "test": "node scripts/test.mjs"
+    "test": "node scripts/test.mjs",
+    "deploy": "astro build && wrangler deploy"
   },
   "dependencies": {
     "astro": "^7.4.13"
@@ -16,6 +17,7 @@
     "@types/node": "^24.19.4",
     "opentype.js": "^2.0.0",
     "prettier": "3.10.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "wrangler": "^4.170.0"
   }
 }
