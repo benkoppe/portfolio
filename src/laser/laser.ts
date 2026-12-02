@@ -6,10 +6,16 @@ import { bodyStepFor, Physics } from "./physics/index";
 import { layoutSheet, type LaserData, type Piece, type Sheet } from "./sheet";
 import { planToolpath, type BurnKind, type GlowPoint, type HeadPose, type Toolpath } from "./toolpath";
 
+export interface LaserController {
+  cut(data: LaserData): void;
+  replay(): void;
+  destroy(): void;
+}
+
 type Phase =
   | { name: "parked" }
   | { name: "cutting"; startedAt: number | null; lastT: number }
-  | { name: "homing"; startedAt: number | null; from: Point };
+  | { name: "homing"; startedAt: number | null; from: Point; next: Job };
 
 interface Job {
   sheet: Sheet;
@@ -134,7 +140,7 @@ class LaserAnimation {
   constructor(
     private readonly root: HTMLElement,
     private readonly slot: HTMLElement,
-    private readonly data: LaserData,
+    private data: LaserData,
   ) {
     const style = getComputedStyle(root);
     const underColor = style.getPropertyValue("--under").trim() || "#1f1c19";
@@ -161,6 +167,7 @@ class LaserAnimation {
 
     this.slow = Number(new URLSearchParams(window.location.search).get("slow")) || 1;
     this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.resizeLayers();
     this.job = this.computeJob();
     this.headPose = { at: this.job.park, firing: false };
     this.lastWidth = root.getBoundingClientRect().width;
@@ -170,7 +177,25 @@ class LaserAnimation {
     window.addEventListener("scroll", () => this.syncObstacles(), { passive: true, signal });
     this.replayButton?.addEventListener("click", () => this.replay(), { signal });
 
-    this.play();
+    this.startJob(this.job);
+  }
+
+  cut(nextData: LaserData) {
+    if (this.phase.name === "homing") return;
+    this.data = nextData;
+    const next = this.computeJob(nextData);
+    if (this.reducedMotion) {
+      this.physics.clear();
+      this.startJob(next);
+      return;
+    }
+    this.layers.resetEffects();
+    this.physics.beginHoming();
+    this.setPhase({ name: "homing", startedAt: null, from: this.headPose.at, next });
+  }
+
+  replay() {
+    this.cut(this.data);
   }
 
   destroy() {
@@ -182,13 +207,22 @@ class LaserAnimation {
     this.physicsCanvas.remove();
   }
 
-  private computeJob(): Job {
+  private resizeLayers() {
+    const header = this.root.getBoundingClientRect();
+    this.layers.resize(header.width, header.height, cappedDpr());
+  }
+
+  private computeJob(data = this.data): Job {
     const header = this.root.getBoundingClientRect();
     const slotRect = this.slot.getBoundingClientRect();
-    this.layers.resize(header.width, header.height, cappedDpr());
+    const col = this.slot.parentElement;
+    const colRight = col
+      ? col.getBoundingClientRect().right - parseFloat(getComputedStyle(col).paddingRight)
+      : header.right;
+    const maxWidth = Math.max(slotRect.width, colRight - slotRect.left);
 
-    const sheet = layoutSheet(this.data, header, slotRect);
-    const park = parkPosition(header, slotRect);
+    const sheet = layoutSheet(data, header, slotRect, maxWidth);
+    const park = parkPosition(header, slotRect, sheet.width);
     return {
       sheet,
       park,
@@ -231,26 +265,15 @@ class LaserAnimation {
     this.layers.paintIdle(this.headPose);
   }
 
-  private play() {
-    this.job = this.computeJob();
+  private startJob(job: Job) {
+    this.job = job;
     this.layers.clear();
     if (this.reducedMotion) {
       this.renderFinished();
       return;
     }
-    this.paintIdle(this.job.path.start);
+    this.paintIdle(job.path.start);
     this.setPhase({ name: "cutting", startedAt: null, lastT: 0 });
-  }
-
-  private replay() {
-    if (this.phase.name === "homing") return;
-    if (this.reducedMotion) {
-      this.play();
-      return;
-    }
-    this.layers.resetEffects();
-    this.physics.beginHoming();
-    this.setPhase({ name: "homing", startedAt: null, from: this.headPose.at });
   }
 
   private park() {
@@ -272,7 +295,7 @@ class LaserAnimation {
         this.layers.burn([...piece.outline.points, piece.outline.points[0]], "cut");
       }
     }
-    this.layers.burn(this.job.sheet.signature, "score");
+    for (const score of this.job.sheet.scores) this.layers.burn(score, "score");
     for (const piece of this.job.sheet.pieces) this.layers.punchHole(piece);
     this.park();
   }
@@ -315,14 +338,15 @@ class LaserAnimation {
     const progress = clamp((now - this.phase.startedAt) / 1000 / this.slow / resetDuration, 0, 1);
 
     this.root.style.setProperty("--laser-heal", String(1 - smoothstep(homeFlight, 1, progress)));
-    this.paintIdle(lerp(this.phase.from, this.job.path.start, easeInOut(progress)));
+    this.paintIdle(lerp(this.phase.from, this.phase.next.path.start, easeInOut(progress)));
 
     if (progress < 1) {
       this.physics.renderHoming(progress, homeFlight, this.viewportOrigin());
       this.requestFrame();
     } else {
+      const { next } = this.phase;
       this.physics.clear();
-      this.play();
+      this.startJob(next);
     }
   }
 
@@ -330,16 +354,21 @@ class LaserAnimation {
     const width = this.root.getBoundingClientRect().width;
     if (Math.abs(width - this.lastWidth) < 1) return;
     this.lastWidth = width;
+    this.resizeLayers();
     this.physics.clear();
     this.job = this.computeJob();
     this.renderFinished();
   }
 }
 
-export function initLaser(root: HTMLElement): (() => void) | undefined {
+export function initLaser(root: HTMLElement): LaserController | undefined {
   const json = root.querySelector<HTMLScriptElement>("[data-laser-json]");
   const slot = root.querySelector<HTMLElement>("[data-laser-slot]");
   if (!json || !slot) return;
   const animation = new LaserAnimation(root, slot, JSON.parse(json.textContent ?? ""));
-  return () => animation.destroy();
+  return {
+    cut: (data) => animation.cut(data),
+    replay: () => animation.replay(),
+    destroy: () => animation.destroy(),
+  };
 }

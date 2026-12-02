@@ -1,39 +1,40 @@
-/** Build time only: reads the font from disk. Browser code depends on ./data, never on this. */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import opentype from "opentype.js";
+import type { Font } from "opentype.js";
 import type { LaserData } from "./sheet";
-import { SIGNATURE_CAP, type DesignPoint } from "./signature";
 
-const SIGNATURE = {
-  capHeight: 0.46,
-  tilt: (-8 * Math.PI) / 180,
-  gap: 0.16,
-};
+export type DesignPoint = [number, number];
+
+export interface ScoreSpec {
+  readonly strokes: readonly (readonly DesignPoint[])[];
+  /** Design-unit height mapped to `capHeight` of the font's cap height. */
+  readonly refHeight: number;
+  readonly capHeight?: number;
+  readonly tilt?: number;
+  readonly gap?: number;
+}
+
+const FONT_SIZE = 1000;
+const SCORE_DEFAULTS = { capHeight: 0.46, tilt: 0, gap: 0.16 };
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
-export function cutArtwork(name: string, fontPath: string, signature: DesignPoint[] = []): LaserData {
-  const buf = readFileSync(resolve(process.cwd(), fontPath));
-  const font = opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-  const paths = font.getPaths(name, 0, 0, 1000, { kerning: true });
+export function buildArtwork(font: Font, text: string, score?: ScoreSpec): LaserData {
+  const capBox = font.getPath("H", 0, 0, FONT_SIZE).getBoundingBox();
+  const capTop = !capBox.isEmpty() ? capBox.y1 : -(font.ascender / font.unitsPerEm) * FONT_SIZE;
+  const height = Math.max(1, -capTop);
 
+  const paths = font.getPaths(text, 0, 0, FONT_SIZE, { kerning: true });
   let minX = Infinity;
-  let minY = Infinity;
   let maxX = -Infinity;
-  let maxY = -Infinity;
   for (const path of paths) {
     const box = path.getBoundingBox();
     if (box.isEmpty()) continue;
     minX = Math.min(minX, box.x1);
-    minY = Math.min(minY, box.y1);
     maxX = Math.max(maxX, box.x2);
-    maxY = Math.max(maxY, box.y2);
   }
-  const width = maxX - minX;
-  const height = maxY - minY;
+  const hasGlyphs = minX < Infinity;
+  const textWidth = hasGlyphs ? maxX - minX : 0;
   const shiftX = (v: number) => round(v - minX);
-  const shiftY = (v: number) => round(v - minY);
+  const shiftY = (v: number) => round(v - capTop);
 
   const glyphs: string[][] = [];
   for (const path of paths) {
@@ -55,26 +56,33 @@ export function cutArtwork(name: string, fontPath: string, signature: DesignPoin
     if (contours.length) glyphs.push(contours);
   }
 
-  if (!signature.length) {
-    return { w: round(width), h: round(height), glyphs, sig: [] };
+  const nonEmptyStrokes = score?.strokes.filter((s) => s.length > 0) ?? [];
+  if (!score || !nonEmptyStrokes.length) {
+    return { w: round(Math.max(1, textWidth)), h: round(height), glyphs, scores: [] };
   }
 
-  const scale = (SIGNATURE.capHeight * height) / SIGNATURE_CAP;
-  const cos = Math.cos(SIGNATURE.tilt);
-  const sin = Math.sin(SIGNATURE.tilt);
-  const rotated: [number, number][] = [];
-  let sigMinX = Infinity;
-  let sigMaxX = -Infinity;
-  for (const [px, py] of signature) {
-    const rx = (px * cos - py * sin) * scale;
-    const ry = (px * sin + py * cos) * scale;
-    rotated.push([rx, ry]);
-    if (rx < sigMinX) sigMinX = rx;
-    if (rx > sigMaxX) sigMaxX = rx;
-  }
+  const scale = ((score.capHeight ?? SCORE_DEFAULTS.capHeight) * height) / score.refHeight;
+  const tilt = score.tilt ?? SCORE_DEFAULTS.tilt;
+  const cos = Math.cos(tilt);
+  const sin = Math.sin(tilt);
 
-  const offsetX = width + SIGNATURE.gap * height - sigMinX;
-  const sig = rotated.flatMap(([px, py]) => [round(px + offsetX), round(py + height)]);
-  const totalWidth = Math.max(width, sigMaxX + offsetX);
-  return { w: round(totalWidth), h: round(height), glyphs, sig };
+  let scoreMinX = Infinity;
+  let scoreMaxX = -Infinity;
+  const rotated = nonEmptyStrokes.map((stroke) =>
+    stroke.map(([px, py]): DesignPoint => {
+      const rx = (px * cos - py * sin) * scale;
+      const ry = (px * sin + py * cos) * scale;
+      if (rx < scoreMinX) scoreMinX = rx;
+      if (rx > scoreMaxX) scoreMaxX = rx;
+      return [rx, ry];
+    }),
+  );
+
+  const gap = hasGlyphs ? (score.gap ?? SCORE_DEFAULTS.gap) * height : 0;
+  const offsetX = textWidth + gap - scoreMinX;
+  const scores = rotated.map((stroke) =>
+    stroke.flatMap(([px, py]) => [round(px + offsetX), round(py + height)]),
+  );
+  const totalWidth = Math.max(1, textWidth, scoreMaxX + offsetX);
+  return { w: round(totalWidth), h: round(height), glyphs, scores };
 }

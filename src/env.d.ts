@@ -15,7 +15,10 @@ declare module "opentype.js" {
     commands: PathCommand[];
     getBoundingBox(): BoundingBox;
   }
-  interface Font {
+  export interface Font {
+    ascender: number;
+    unitsPerEm: number;
+    getPath(text: string, x: number, y: number, fontSize: number, options?: { kerning?: boolean }): Path;
     getPaths(text: string, x: number, y: number, fontSize: number, options?: { kerning?: boolean }): Path[];
   }
   const opentype: { parse(buffer: ArrayBuffer): Font };

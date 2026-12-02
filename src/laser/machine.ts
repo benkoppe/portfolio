@@ -7,11 +7,11 @@ export const CARRIAGE_H = 48;
 const CARRIAGE_W = 54;
 const RAIL_W = 22;
 
-export function parkPosition(header: DOMRect, slot: DOMRect): Point {
+export function parkPosition(header: DOMRect, slot: DOMRect, contentWidth = slot.width): Point {
   const originX = slot.left - header.left;
   const originY = slot.top - header.top;
   const gap = clamp(slot.height * 0.55, 44, 90);
-  const besideX = originX + slot.width + gap;
+  const besideX = originX + Math.max(slot.width, contentWidth) + gap;
   if (besideX <= header.width - 40) {
     return { x: besideX, y: originY + slot.height * 0.55 };
   }

@@ -1,12 +1,12 @@
 import { boundsOf, dist, pointInPolygon, type Point, type Rect } from "./geometry";
 
-/** Build-time artwork embedded in the page for the browser (font units, ink box at the origin). */
+/** Build-time or runtime artwork in font units (cap top at 0, baseline at `h`). */
 export interface LaserData {
   w: number;
   h: number;
   glyphs: string[][];
-  /** Flat polyline, `[x0, y0, x1, y1, ...]`. */
-  sig: number[];
+  /** Scored polylines, each a flat `[x0, y0, x1, y1, ...]`. */
+  scores: number[][];
 }
 
 /** A closed contour, sampled evenly in header px. The first point is not repeated at the end. */
@@ -29,18 +29,19 @@ export interface Glyph {
 
 /** Cuttable artwork laid out in header-local CSS px. */
 export interface Sheet {
+  width: number;
   glyphs: Glyph[];
   pieces: Piece[];
-  signature: Point[];
+  scores: Point[][];
 }
 
 const SAMPLE_SPACING_PX = 1.5;
 
-/** Lays out the font contours and signature in header-local CSS px. */
-export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sheet {
-  const scale = slot.width / data.w;
+/** Lays out the font contours and scored strokes in header-local CSS px. */
+export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect, maxWidth = slot.width): Sheet {
+  const scale = Math.min(slot.height / data.h, maxWidth / data.w);
   const originX = slot.left - header.left;
-  const originY = slot.top - header.top;
+  const originY = slot.top - header.top + (slot.height - data.h * scale) / 2;
   const matrix = new DOMMatrix([scale, 0, 0, scale, originX, originY]);
   const fontStep = SAMPLE_SPACING_PX / scale;
 
@@ -90,15 +91,20 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
     }),
   );
 
-  const rawSignature: Point[] = [];
-  for (let i = 0; i + 1 < data.sig.length; i += 2) {
-    rawSignature.push({ x: data.sig[i] * scale + originX, y: data.sig[i + 1] * scale + originY });
+  const scores: Point[][] = [];
+  for (const stroke of data.scores) {
+    const raw: Point[] = [];
+    for (let i = 0; i + 1 < stroke.length; i += 2) {
+      raw.push({ x: stroke[i] * scale + originX, y: stroke[i + 1] * scale + originY });
+    }
+    if (raw.length > 1) scores.push(resamplePolyline(raw, SAMPLE_SPACING_PX));
   }
 
   return {
+    width: data.w * scale,
     glyphs,
     pieces: glyphs.flatMap((g) => g.pieces),
-    signature: rawSignature.length ? resamplePolyline(rawSignature, SAMPLE_SPACING_PX) : [],
+    scores,
   };
 }
 

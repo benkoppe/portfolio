@@ -66,8 +66,10 @@ export function planToolpath(sheet: Sheet, park: Point): Toolpath {
     }
   }
 
-  if (sheet.signature.length > 1) {
-    strokes.push({ burn: "score", points: sheet.signature });
+  for (const points of sheet.scores) {
+    if (points.length > 1) {
+      strokes.push({ burn: "score", points });
+    }
   }
 
   const start = strokes[0]?.points[0] ?? park;

@@ -2,7 +2,7 @@
  * "Koppe" as one continuous stroke, designed upright in y-down units: baseline 0, x-height -280,
  * cap height -680, descender +300.
  */
-export type DesignPoint = [number, number];
+import type { DesignPoint, ScoreSpec } from "./artwork";
 
 const K: DesignPoint[] = [
   [-40, -430],
@@ -74,11 +74,15 @@ const e: DesignPoint[] = [
 
 const SLANT = 0.24;
 
-export const SIGNATURE_CAP = 680;
-
-export const KOPPE: DesignPoint[] = catmullRom(
-  [...K, ...o, ...p(560), ...p(770), ...e].map(([x, y]): DesignPoint => [x - y * SLANT, y]),
-);
+export const KOPPE: ScoreSpec = {
+  strokes: [
+    catmullRom([...K, ...o, ...p(560), ...p(770), ...e].map(([x, y]): DesignPoint => [x - y * SLANT, y])),
+  ],
+  refHeight: 680,
+  capHeight: 0.46,
+  tilt: (-8 * Math.PI) / 180,
+  gap: 0.16,
+};
 
 function catmullRom(pts: DesignPoint[], steps = 7): DesignPoint[] {
   const out: DesignPoint[] = [];
