@@ -289,8 +289,41 @@ async function tracking() {
     heading = next;
   }
   pointer("pointerup", 0, 0);
+
+  // Fling check: a 1800 px/s swipe followed by 2 silent frames (33ms button-lift pause) should
+  // still launch fast, while holding still for 167ms after a swipe should drop cleanly.
+  const measureReleaseSpeedX = (pauseFrames) => {
+    for (let i = 0; i < 180; i++) frame();
+    const grabAt = bodyMatrix().transformPoint(local);
+    pointer("pointerdown", grabAt.x, grabAt.y);
+    const origin = { x: 350, y: 380 };
+    for (let i = 1; i <= 20; i++) {
+      pointer(
+        "pointermove",
+        grabAt.x + ((origin.x - grabAt.x) * i) / 20,
+        grabAt.y + ((origin.y - grabAt.y) * i) / 20,
+      );
+      frame();
+    }
+    for (let i = 0; i < 10; i++) frame();
+    let x = origin.x;
+    for (let i = 0; i < 6; i++) {
+      x += 30; // 1800 px/s at 60 Hz
+      pointer("pointermove", x, origin.y);
+      frame();
+    }
+    for (let i = 0; i < pauseFrames; i++) frame();
+    const beforePin = bodyMatrix().transformPoint(local);
+    pointer("pointerup", x, origin.y);
+    frame();
+    const afterPin = bodyMatrix().transformPoint(local);
+    return (afterPin.x - beforePin.x) * 60;
+  };
+  const flingSpeedX = measureReleaseSpeedX(2);
+  const dropSpeedX = measureReleaseSpeedX(10);
+
   lifetime.abort();
-  return { trails: results, turnsAfterShake: turned / (2 * Math.PI) };
+  return { trails: results, turnsAfterShake: turned / (2 * Math.PI), flingSpeedX, dropSpeedX };
 }
 
 // Resting letters overlap by under 3 px at their edges, which the measure ignores. Lodged letters
@@ -298,6 +331,8 @@ async function tracking() {
 const STUCK_PX = 40;
 const MAX_TRAIL_PX = 1;
 const MAX_TURNS_AFTER_SHAKE = 1;
+const MIN_FLING_SPEED = 1400;
+const MAX_DROP_SPEED = 50;
 
 const exitCode = await withSite("dev", async (page, site) => {
   await page.send("Page.navigate", { url: `${site}__stress` });
@@ -314,7 +349,7 @@ const exitCode = await withSite("dev", async (page, site) => {
       `trial ${worst.trial}: ${worst.kind} of ${worst.mover} onto ${worst.target}.`,
   );
 
-  const { trails, turnsAfterShake } = await page.call(tracking);
+  const { trails, turnsAfterShake, flingSpeedX, dropSpeedX } = await page.call(tracking);
   const lagging = trails.filter((t) => t.worst > MAX_TRAIL_PX);
   for (const t of trails)
     console.log(
@@ -323,9 +358,14 @@ const exitCode = await withSite("dev", async (page, site) => {
   console.log(
     `After a hard shake, a held letter turns ${turnsAfterShake.toFixed(2)} times in the next second.`,
   );
+  console.log(
+    `After a 1800 px/s swipe + 33ms release pause, fling speed is ${Math.round(flingSpeedX)} px/s; ` +
+      `after a 167ms pause, drop speed is ${Math.round(dropSpeedX)} px/s.`,
+  );
   const spinning = turnsAfterShake > MAX_TURNS_AFTER_SHAKE;
+  const badFling = flingSpeedX < MIN_FLING_SPEED || Math.abs(dropSpeedX) > MAX_DROP_SPEED;
 
   if (page.errors.length) console.error(`page errors:\n  ${page.errors.join("\n  ")}`);
-  return stuck.length || lagging.length || spinning || page.errors.length ? 1 : 0;
+  return stuck.length || lagging.length || spinning || badFling || page.errors.length ? 1 : 0;
 });
 process.exit(exitCode);

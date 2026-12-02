@@ -64,6 +64,14 @@ export interface Contact {
   tangentImpulse: number;
 }
 
+export interface MotionSample {
+  /** World position of the grabbed pin point on the body (free of pendulum wobble). */
+  pinX: number;
+  pinY: number;
+  angle: number;
+  t: number;
+}
+
 export interface DragState {
   readonly body: Body;
   /** Grabbed point in the body's local frame. */
@@ -72,6 +80,9 @@ export interface DragState {
   /** Cursor position at the start of the current frame. */
   from: Pt;
   target: Pt;
+  /** Time since drag began and recent body poses used to compute release velocity. */
+  elapsed: number;
+  trail: MotionSample[];
 }
 
 export type HomingSnapshot = ReadonlyMap<Body, BodyPose>;

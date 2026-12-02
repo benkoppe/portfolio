@@ -12,7 +12,7 @@ import {
   solveContact,
 } from "./contacts";
 import { buildShape } from "./shape";
-import type { Body, BodyPose, Contact, Cutout, DragState, HomingSnapshot } from "./types";
+import type { Body, BodyPose, Contact, Cutout, DragState, HomingSnapshot, MotionSample } from "./types";
 
 const GRAVITY = 2600;
 const MIN_SUBSTEPS = 3;
@@ -38,6 +38,12 @@ const MAX_SPEED = 4000;
 const PICK_BOUND_PAD_PX = 8;
 const PICK_CIRCLE_PAD_PX = 6;
 
+/** Body-motion history kept while dragging to preserve flings across silent release frames. */
+const THROW_HISTORY_S = 0.12;
+const RELEASE_GRACE_S = 0.05;
+const THROW_WINDOW_S = 0.045;
+const THROW_IDLE_SPEED = 120;
+
 function wake(body: Body) {
   body.asleep = false;
   body.stillTime = 0;
@@ -45,6 +51,53 @@ function wake(body: Body) {
 
 function maxPointSpeed(body: Body): number {
   return Math.hypot(body.vx, body.vy) + Math.abs(body.spin) * body.shape.bound;
+}
+
+function pinWorld(body: Body, anchor: Pt): Pt {
+  const offset = rotate(anchor, Math.cos(body.angle), Math.sin(body.angle));
+  return { x: body.x + offset.x, y: body.y + offset.y };
+}
+
+/**
+ * Computes the pin's release velocity from recent body-pin positions, ignoring a brief stationary
+ * tail (such as a silent frame on high-refresh displays or the pause while lifting off a button).
+ */
+function releaseVelocity(
+  trail: readonly MotionSample[],
+): { pinVx: number; pinVy: number; spin: number } | null {
+  if (trail.length < 2) return null;
+  const latest = trail[trail.length - 1];
+
+  let endIndex = trail.length - 1;
+  while (endIndex > 0) {
+    const curr = trail[endIndex];
+    const prev = trail[endIndex - 1];
+    if (latest.t - prev.t > RELEASE_GRACE_S) break;
+    const segDt = curr.t - prev.t;
+    if (segDt <= 0) {
+      endIndex--;
+      continue;
+    }
+    const segSpeed = Math.hypot(curr.pinX - prev.pinX, curr.pinY - prev.pinY) / segDt;
+    if (segSpeed >= THROW_IDLE_SPEED) break;
+    endIndex--;
+  }
+
+  const end = trail[endIndex];
+  const targetStartTime = end.t - THROW_WINDOW_S;
+  let startIndex = endIndex;
+  while (startIndex > 0 && trail[startIndex].t > targetStartTime) {
+    startIndex--;
+  }
+  const start = trail[startIndex];
+  const span = end.t - start.t;
+  if (span <= 1e-4) return null;
+
+  return {
+    pinVx: (end.pinX - start.pinX) / span,
+    pinVy: (end.pinY - start.pinY) / span,
+    spin: (end.angle - start.angle) / span,
+  };
 }
 
 export class PhysicsWorld {
@@ -126,12 +179,15 @@ export class PhysicsWorld {
   }
 
   startDrag(body: Body, anchor: Pt, pointerId: number, at: Pt) {
+    const pin = pinWorld(body, anchor);
     this.drag = {
       body,
       anchor,
       pointerId,
       from: { ...at },
       target: { ...at },
+      elapsed: 0,
+      trail: [{ pinX: pin.x, pinY: pin.y, angle: body.angle, t: 0 }],
     };
     const index = this.bodies.indexOf(body);
     if (index >= 0) this.bodies.push(...this.bodies.splice(index, 1));
@@ -145,7 +201,24 @@ export class PhysicsWorld {
 
   endDrag(pointerId: number): boolean {
     if (!this.drag || this.drag.pointerId !== pointerId) return false;
+    const { body, anchor, trail } = this.drag;
     this.drag = null;
+    const velocity = releaseVelocity(trail);
+    if (velocity && Math.hypot(velocity.pinVx, velocity.pinVy) >= THROW_IDLE_SPEED) {
+      const offset = rotate(anchor, Math.cos(body.angle), Math.sin(body.angle));
+      let vx = velocity.pinVx + velocity.spin * offset.y;
+      let vy = velocity.pinVy - velocity.spin * offset.x;
+      const speed = Math.hypot(vx, vy);
+      if (speed > MAX_SPEED) {
+        const scale = MAX_SPEED / speed;
+        vx *= scale;
+        vy *= scale;
+      }
+      body.vx = vx;
+      body.vy = vy;
+      body.spin = velocity.spin;
+    }
+    wake(body);
     return true;
   }
 
@@ -179,7 +252,17 @@ export class PhysicsWorld {
         this.stepSubstep(subDt, dragTarget);
       }
     }
-    if (this.drag) this.drag.from = this.drag.target;
+    if (this.drag) {
+      this.drag.from = this.drag.target;
+      if (dt > 0) {
+        this.drag.elapsed += dt;
+        const { body, anchor, trail, elapsed } = this.drag;
+        const pin = pinWorld(body, anchor);
+        trail.push({ pinX: pin.x, pinY: pin.y, angle: body.angle, t: elapsed });
+        const cutoff = elapsed - THROW_HISTORY_S;
+        while (trail.length > 2 && trail[1].t < cutoff) trail.shift();
+      }
+    }
   }
 
   private substepsFor(dt: number): number {
