@@ -68,6 +68,9 @@ const HOLD = 0.35; // pause at rest before starting
 const OUTRO = 0.8;
 const TRAIL = 0.16; // seconds of glowing trail behind the beam
 const RESET = 0.7; // replay: name fades out while the head returns to rest // seconds for a piece to fall away
+const RAIL_W = 22; // aluminium extrusion width
+const CARRIAGE_W = 54;
+const CARRIAGE_H = 48;
 const SAMPLE_PX = 1.5; // contour sampling resolution in CSS px
 const DPR_CAP = 2;
 
@@ -516,7 +519,7 @@ export function initLaser(root: HTMLElement) {
 
   /** An aluminium extrusion from `o`, running `len` px in direction `angle`. */
   function drawRail(o: Pt, angle: number, len: number) {
-    const bh = 22;
+    const bh = RAIL_W;
     fx.save();
     fx.translate(o.x, o.y);
     fx.rotate(angle);
@@ -552,15 +555,32 @@ export function initLaser(root: HTMLElement) {
     fx.restore();
   }
 
+  /** Collision boxes for the machine, in viewport px (the header scrolls; the letters don't). */
+  function syncObstacles() {
+    // While working, the machine moves above the sheet and doesn't hit the letters;
+    // once parked it's solid.
+    if (!done) return physics.setObstacles([]);
+    const rb = root.getBoundingClientRect();
+    const p = { x: headPos.x + rb.left, y: headPos.y + rb.top };
+    const rail = RAIL_W / 2;
+    physics.setObstacles([
+      { x0: p.x - CARRIAGE_W / 2, y0: p.y - CARRIAGE_H / 2, x1: p.x + CARRIAGE_W / 2, y1: p.y + CARRIAGE_H / 2 },
+      // vertical rail, up to the top of the page; letters can be thrown over it
+      { x0: p.x - rail, y0: rb.top, x1: p.x + rail, y1: p.y },
+      { x0: p.x, y0: p.y - rail, x1: rb.right + 60, y1: p.y + rail }, // horizontal rail, out to the right
+    ]);
+  }
+
   function drawMachine(p: Pt, on: boolean, pierce: number) {
     headPos = p;
+    syncObstacles();
     // Light comes from the top-left, so everything casts down-right.
     // ── Two aluminium extrusions meeting at the carriage: one up, one right ──
     drawRail(p, -Math.PI / 2, p.y + 60); // vertical arm, up and off the top
     drawRail(p, 0, W - p.x + 60); // horizontal arm, out to the right
 
     // ── Carriage plate riding on the gantry ──
-    const cw = 54, ch = 48;
+    const cw = CARRIAGE_W, ch = CARRIAGE_H;
     const cx = p.x - cw / 2, cy = p.y - ch / 2;
     fx.save();
     fx.shadowColor = "rgba(40,30,20,0.28)";
@@ -750,6 +770,9 @@ export function initLaser(root: HTMLElement) {
     renderFinal();
   });
 
+  // The machine scrolls with the page but the letters are fixed to the viewport.
+  addEventListener("scroll", syncObstacles, { passive: true });
+
   const go = () => {
     lastW = root.getBoundingClientRect().width;
     play();
@@ -764,6 +787,7 @@ export function initLaser(root: HTMLElement) {
     if (reduced || !contours.length) return play();
     cancelAnimationFrame(raf);
     physics.fadeOut(RESET * slow * 1000); // fallen letters fade with the name
+    done = false; // the machine is moving again: not solid
     const from = headPos;
     const t0 = performance.now();
     const step = (now: number) => {

@@ -32,6 +32,15 @@ interface Body {
   path: Path2D;
   asleep: boolean;
   still: number;
+  /** Ignores obstacles until it has fallen clear of them (it's born under the cutter head). */
+  ghost: boolean;
+}
+
+export interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }
 
 interface Contact {
@@ -59,6 +68,8 @@ export interface Physics {
   add(path: Path2D, bbox: { x0: number; y0: number; x1: number; y1: number }, origin: { x: number; y: number }, step: number): void;
   /** Fade all pieces out over `ms`, then remove them. */
   fadeOut(ms: number): void;
+  /** Static boxes (viewport px) the pieces collide with, e.g. the cutter and its rails. */
+  setObstacles(rects: Rect[]): void;
 }
 
 const GRAVITY = 2600;
@@ -91,6 +102,7 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
   let last = 0;
   let drag: { b: Body; ax: number; ay: number; tx: number; ty: number; id: number } | null = null;
   let fade: { start: number; dur: number } | null = null;
+  let obstacles: Rect[] = [];
 
   function resize() {
     W = document.documentElement.clientWidth;
@@ -169,6 +181,7 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
       path: local,
       asleep: false,
       still: 0,
+      ghost: true,
     });
     kick();
   }
@@ -203,6 +216,45 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
       if (x - r < 0) contact(cs, b, null, 1, 0, x - r, y, r - x, dt);
       if (x + r > W) contact(cs, b, null, -1, 0, x + r, y, x + r - W, dt);
     }
+  }
+
+  const nearRect = (b: Body, o: Rect) =>
+    b.x + b.bound > o.x0 && b.x - b.bound < o.x1 && b.y + b.bound > o.y0 && b.y - b.bound < o.y1;
+
+  /** Circle-vs-box contacts against the static obstacles. */
+  function boxes(b: Body, cs: Contact[], dt: number) {
+    const near = obstacles.filter((o) => nearRect(b, o));
+    if (!near.length) {
+      b.ghost = false;
+      return;
+    }
+    const c = Math.cos(b.a), s = Math.sin(b.a), r = b.r;
+    let touching = false;
+    for (const p of b.circles) {
+      const x = b.x + c * p.x - s * p.y;
+      const y = b.y + s * p.x + c * p.y;
+      for (const o of near) {
+        if (x + r <= o.x0 || x - r >= o.x1 || y + r <= o.y0 || y - r >= o.y1) continue;
+        const qx = clamp(x, o.x0, o.x1), qy = clamp(y, o.y0, o.y1);
+        const dx = x - qx, dy = y - qy;
+        const d2 = dx * dx + dy * dy;
+        let nx: number, ny: number, pen: number;
+        if (d2 > 1e-9) {
+          if (d2 >= r * r) continue;
+          const d = Math.sqrt(d2);
+          (nx = dx / d), (ny = dy / d), (pen = r - d);
+        } else {
+          // centre inside the box: push out through the nearest face
+          const faces = [x - o.x0, o.x1 - x, y - o.y0, o.y1 - y];
+          const i = faces.indexOf(Math.min(...faces));
+          [nx, ny] = [[-1, 0], [1, 0], [0, -1], [0, 1]][i];
+          pen = faces[i] + r;
+        }
+        touching = true;
+        if (!b.ghost) contact(cs, b, null, nx, ny, qx, qy, pen, dt);
+      }
+    }
+    if (!touching) b.ghost = false;
   }
 
   function pair(a: Body, b: Body, cs: Contact[], dt: number) {
@@ -309,7 +361,11 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
     }
     mouse(dt);
     const cs: Contact[] = [];
-    for (const b of bodies) if (!b.asleep) walls(b, cs, dt);
+    for (const b of bodies) {
+      if (b.asleep) continue;
+      walls(b, cs, dt);
+      boxes(b, cs, dt);
+    }
     for (let i = 0; i < bodies.length; i++)
       for (let j = i + 1; j < bodies.length; j++) {
         if (bodies[i].asleep && bodies[j].asleep) continue;
@@ -450,6 +506,21 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
       if (!bodies.length) return;
       fade = { start: performance.now(), dur: ms };
       kick();
+    },
+    setObstacles(rects: Rect[]) {
+      // Boxes appearing (machine parked) shouldn't shove letters already under them:
+      // everything passes through until it's clear.
+      if (!obstacles.length && rects.length) for (const b of bodies) b.ghost = true;
+      obstacles = rects;
+      // Anything resting near a box that moved (cutter travelling, page scrolled) needs to react.
+      let woke = false;
+      for (const b of bodies) {
+        if (b.asleep && rects.some((o) => nearRect(b, o))) {
+          wake(b);
+          woke = true;
+        }
+      }
+      if (woke) kick();
     },
   };
 }
