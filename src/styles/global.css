@@ -1,9 +1,9 @@
 :root {
-  --paper: #f3f0e8;
-  --under: #1f1c19;
-  --ink: #1f1d1a;
-  --muted: #77716a;
-  --rule: #e2ddd2;
+  --wood: #f0e5d1; /* base of the procedural wood texture (wood.ts) */
+  --under: #1f1a15; /* the machine bed, seen through the cuts */
+  --ink: #2a2017;
+  --muted: #7d6a55;
+  --rule: rgba(110, 75, 40, 0.18);
   --col: 40rem;
   color-scheme: light;
 }
@@ -15,7 +15,7 @@
 }
 
 html {
-  background: var(--paper);
+  background: var(--wood);
   color: var(--ink);
   font: 400 1.0625rem/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -24,6 +24,23 @@ html {
 
 body {
   margin: 0;
+  position: relative;
+  min-height: 100vh;
+}
+
+/* The wood grain, in document coordinates (it scrolls with the page). Generated in
+   wood.ts and faded in once ready; until then the flat --wood colour shows. */
+.wood-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-repeat: repeat;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+.wood-bg.ready {
+  opacity: 1;
 }
 
 .col {

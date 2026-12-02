@@ -77,6 +77,11 @@ export interface Physics {
   home(ms: number, origin: () => { x: number; y: number }): void;
   /** Remove all pieces immediately. */
   clear(): void;
+  /**
+   * Texture the pieces with the page's material. The tile is in page (document)
+   * coordinates, which must match the coordinates passed to `add`.
+   */
+  setTexture(tile: HTMLCanvasElement): void;
   /** Static boxes (viewport px) the pieces collide with, e.g. the cutter and its rails. */
   setObstacles(rects: Rect[]): void;
 }
@@ -99,7 +104,7 @@ export const HOME_FLIGHT = 0.8;
 const key = (ix: number, iy: number) => (ix + 2048) * 4096 + (iy + 2048);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
-export function createPhysics(colors: { paper: string; edge: string }): Physics {
+export function createPhysics(colors: { fill: string; edge: string }): Physics {
   const hit = document.createElement("canvas").getContext("2d")!;
   const cv = document.createElement("canvas");
   cv.className = "laser-physics";
@@ -120,6 +125,7 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
     from: Map<Body, { x: number; y: number; a: number }>;
   } | null = null;
   let obstacles: Rect[] = [];
+  let texture: CanvasPattern | null = null;
 
   function resize() {
     W = document.documentElement.clientWidth;
@@ -446,13 +452,17 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
       ctx.shadowBlur = k(6, 18);
       ctx.shadowOffsetX = k(2.5, 9);
       ctx.shadowOffsetY = k(4, 14);
-      ctx.fillStyle = colors.paper;
+      if (texture) {
+        // Anchor the grain to where the piece was cut, so it moves and turns with it.
+        texture.setTransform(new DOMMatrix([1, 0, 0, 1, -b.homeX, -b.homeY]));
+        ctx.fillStyle = texture;
+      } else ctx.fillStyle = colors.fill;
       ctx.fill(b.path, "evenodd");
       ctx.shadowColor = "transparent";
-      // burnt kerf edge
+      // charred kerf edge
       if (edge > 0) {
         ctx.globalAlpha = edge;
-        ctx.lineWidth = 1.1;
+        ctx.lineWidth = 1.4;
         ctx.strokeStyle = colors.edge;
         ctx.stroke(b.path);
       }
@@ -548,6 +558,10 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
         from: new Map(bodies.map((b) => [b, { x: b.x, y: b.y, a: b.a }])),
       };
       kick();
+    },
+    setTexture(tile: HTMLCanvasElement) {
+      texture = ctx.createPattern(tile, "repeat");
+      render(performance.now());
     },
     clear() {
       bodies.length = 0;

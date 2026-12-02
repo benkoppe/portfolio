@@ -2,8 +2,8 @@
  * Top-down laser cutter that cuts a name out of the page.
  *
  * Layers (bottom → top):
- *   under   – the dark material below the page, plus inner shadows in the holes
- *   paper   – the page itself; holes are punched out of it
+ *   under   – the holes: the dark bed below the sheet, with inner shadows. Everywhere
+ *             else is transparent, so the page itself (a procedural wood texture) shows.
  *   scorch  – faint brown burn halo along cuts (CSS blur + opacity)
  *   kerf    – the thin cut line
  *   fx      – laser glow, trail, sparks, smoke, gantry + head
@@ -13,6 +13,7 @@
  */
 
 import { createPhysics, HOME_FLIGHT, type Physics } from "./physics";
+import { applyWoodBackground, makeWood } from "./wood";
 
 export interface LaserData {
   /** Layout box in font units (1000 = 1em). */
@@ -68,6 +69,7 @@ const HOLD = 0.35; // pause at rest before starting
 const OUTRO = 0.8;
 const TRAIL = 0.16; // seconds of glowing trail behind the beam
 const RESET = 0.9; // replay: letters fly back into their holes while the head returns to the start
+const SCORCH_OPACITY = 0.24; // matches .laser-scorch in LaserName.astro
 const RAIL_W = 22; // aluminium extrusion width
 const FX_BLEED = 160; // px the machine layer extends below the header (room for shadows)
 const CARRIAGE_W = 54;
@@ -115,16 +117,21 @@ export function initLaser(root: HTMLElement) {
   const fxC = make("fx");
   const kerfC = make("kerf");
   const scorchC = make("scorch");
-  const paperC = make("paper");
   const underC = make("under");
-  const canvases = [underC, paperC, scorchC, kerfC, fxC];
-  const [under, paper, scorch, kerf, fx] = canvases.map((c) => c.getContext("2d")!);
+  const canvases = [underC, scorchC, kerfC, fxC];
+  const [under, scorch, kerf, fx] = canvases.map((c) => c.getContext("2d")!);
 
   const colors = {
-    paper: cssVar(root, "--paper", "#f3f0e8"),
+    wood: cssVar(root, "--wood", "#f0e5d1"),
     under: cssVar(root, "--under", "#1f1c19"),
   };
-  const physics: Physics = createPhysics({ paper: colors.paper, edge: "rgba(92,56,28,0.6)" });
+  // Cut edges in wood come out charred.
+  const physics: Physics = createPhysics({ fill: colors.wood, edge: "rgba(52,30,14,0.85)" });
+  // The page is a sheet of light wood; letters cut from it carry its grain.
+  makeWood().then((tile) => {
+    applyWoodBackground(tile);
+    physics.setTexture(tile);
+  });
   let physStep = 6; // collision-circle spacing, scales with the name's size
 
   const params = new URLSearchParams(location.search);
@@ -167,7 +174,7 @@ export function initLaser(root: HTMLElement) {
     // naturally instead of being chopped off at the header's bottom edge.
     fxC.height = Math.round((H + FX_BLEED) * dpr);
     fxC.style.height = `${H + FX_BLEED}px`;
-    for (const ctx of [under, paper, scorch, kerf, fx]) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const ctx of [under, scorch, kerf, fx]) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     physStep = clamp(sb.height / 24, 3.5, 8);
 
     const s = sb.width / data.w;
@@ -349,7 +356,7 @@ export function initLaser(root: HTMLElement) {
   }
 
   function punch(piece: Piece) {
-    for (const ctx of [paper, scorch, kerf]) {
+    for (const ctx of [scorch, kerf]) {
       ctx.save();
       ctx.globalCompositeOperation = "destination-out";
       ctx.fill(piece.path, "evenodd");
@@ -374,10 +381,9 @@ export function initLaser(root: HTMLElement) {
   }
 
   function resetSurfaces() {
-    for (const ctx of [under, paper, scorch, kerf]) ctx.clearRect(0, 0, W, H);
+    for (const ctx of [under, scorch, kerf]) ctx.clearRect(0, 0, W, H);
+    for (const c of [underC, scorchC, kerfC]) c.style.opacity = "";
     fx.clearRect(0, 0, W, H + FX_BLEED);
-    paper.fillStyle = colors.paper;
-    paper.fillRect(0, 0, W, H);
   }
 
   function headAt(t: number): { p: Pt; on: boolean; pierce: number; seg?: Extract<Seg, { kind: "cut" }> } {
@@ -806,11 +812,10 @@ export function initLaser(root: HTMLElement) {
       const a = clamp((now - t0) / 1000 / slow / RESET, 0, 1);
       const e = easeInOut(a);
       fx.clearRect(0, 0, W, H + FX_BLEED);
-      // As the letters seat, the scorch, kerf lines and seams heal back into fresh page.
-      fx.globalAlpha = smoothstep(HOME_FLIGHT, 1, a);
-      fx.fillStyle = colors.paper;
-      fx.fillRect(0, 0, W, H);
-      fx.globalAlpha = 1;
+      // As the letters seat, the holes, scorch and kerf lines heal back into fresh wood.
+      const heal = 1 - smoothstep(HOME_FLIGHT, 1, a);
+      underC.style.opacity = kerfC.style.opacity = String(heal);
+      scorchC.style.opacity = String(SCORCH_OPACITY * heal);
       drawMachine({ x: from.x + (startA.x - from.x) * e, y: from.y + (startA.y - from.y) * e }, false, 0);
       if (a < 1) raf = requestAnimationFrame(step);
       else {
