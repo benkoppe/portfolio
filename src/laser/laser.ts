@@ -191,7 +191,7 @@ export function initLaser(root: HTMLElement) {
     // The replay control appears under the parked head after the first cut, and stays.
     if (replayButton) {
       replayButton.style.left = `${sheet.park.x}px`;
-      replayButton.style.top = `${sheet.park.y + CARRIAGE_H / 2 + 14}px`;
+      replayButton.style.top = `${sheet.park.y + CARRIAGE_H / 2 + 10}px`;
       replayButton.classList.add("is-shown");
     }
   }

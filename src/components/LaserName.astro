@@ -82,16 +82,15 @@ const { w, h, glyphs, sig } = data;
     filter: blur(2.5px);
   }
   .laser-replay {
+    /* Below the machine's layer (z-index 51), so the rails pass over it. */
     position: absolute;
-    z-index: 52; /* above the machine */
-    width: 2.25rem;
-    height: 2.25rem;
+    width: 1.75rem;
+    height: 1.75rem;
     margin: 0;
-    padding: 0.5rem;
+    padding: 0.3rem;
     translate: -50% 0;
-    border: 1px solid var(--rule);
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--wood) 85%, transparent);
+    border: 0;
+    background: none;
     color: var(--muted);
     cursor: pointer;
     /* Hidden (and out of the tab order) until the first cut is done. */
@@ -100,8 +99,7 @@ const { w, h, glyphs, sig } = data;
     transition:
       opacity 0.8s ease,
       visibility 0s 0.8s,
-      color 0.15s,
-      border-color 0.15s;
+      color 0.15s;
   }
   .laser-replay.is-shown {
     opacity: 1;
@@ -109,13 +107,11 @@ const { w, h, glyphs, sig } = data;
     transition:
       opacity 0.8s ease 0.5s,
       visibility 0s 0.5s,
-      color 0.15s,
-      border-color 0.15s;
+      color 0.15s;
   }
   .laser-replay:hover,
   .laser-replay:focus-visible {
     color: var(--ink);
-    border-color: color-mix(in srgb, var(--ink) 35%, transparent);
   }
   .laser-replay svg {
     display: block;
@@ -123,7 +119,7 @@ const { w, h, glyphs, sig } = data;
     height: 100%;
     fill: none;
     stroke: currentColor;
-    stroke-width: 2;
+    stroke-width: 3;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
