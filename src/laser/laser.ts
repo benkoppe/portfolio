@@ -130,18 +130,24 @@ class LaserAnimation {
   private readonly slow: number;
   private readonly reducedMotion: boolean;
 
+  private readonly primary: LaserData;
+  private data: LaserData;
   private job: Job;
   private phase: Phase = { name: "parked" };
   private headPose: HeadPose;
   private frameId = 0;
   private physicsDue = false;
   private lastWidth: number;
+  private parkedReplays = 0;
 
   constructor(
     private readonly root: HTMLElement,
     private readonly slot: HTMLElement,
-    private data: LaserData,
+    data: LaserData,
+    private readonly easterEgg: LaserData | null = null,
   ) {
+    this.primary = data;
+    this.data = data;
     const style = getComputedStyle(root);
     const underColor = style.getPropertyValue("--under").trim() || "#1f1c19";
     const woodColor = style.getPropertyValue("--wood").trim() || "#f0e5d1";
@@ -195,6 +201,12 @@ class LaserAnimation {
   }
 
   replay() {
+    if (this.phase.name === "homing") return;
+    if (this.phase.name === "parked" && this.easterEgg) {
+      this.parkedReplays = (this.parkedReplays + 1) % 3;
+      this.cut(this.parkedReplays === 2 ? this.easterEgg : this.primary);
+      return;
+    }
     this.cut(this.data);
   }
 
@@ -365,7 +377,9 @@ export function initLaser(root: HTMLElement): LaserController | undefined {
   const json = root.querySelector<HTMLScriptElement>("[data-laser-json]");
   const slot = root.querySelector<HTMLElement>("[data-laser-slot]");
   if (!json || !slot) return;
-  const animation = new LaserAnimation(root, slot, JSON.parse(json.textContent ?? ""));
+  const eggJson = root.querySelector<HTMLScriptElement>("[data-laser-easter-egg]");
+  const easterEgg: LaserData | null = eggJson?.textContent ? JSON.parse(eggJson.textContent) : null;
+  const animation = new LaserAnimation(root, slot, JSON.parse(json.textContent ?? ""), easterEgg);
   return {
     cut: (data) => animation.cut(data),
     replay: () => animation.replay(),

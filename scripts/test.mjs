@@ -37,8 +37,19 @@ async function smokeTest(page, site) {
       `dispatchEvent(new PointerEvent("${type}", { clientX: ${x}, clientY: ${y}, pointerId: 7, button: 0, buttons: ${type === "pointerup" ? 0 : 1}, pointerType: "mouse", bubbles: true, cancelable: true }))`,
     );
 
+  const underRightEdge = () =>
+    page.eval(`(() => {
+      const c = document.querySelector(".laser-under");
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      for (let x = c.width - 1; x >= 0; x -= 2)
+        for (let y = 0; y < c.height; y += 2)
+          if (d[(y * c.width + x) * 4 + 3] > 200) return x;
+      return 0;
+    })()`);
+
   // Full cut + settle.
   await advance(12000);
+  const initialEdge = await underRightEdge();
   const replayShown = await page.eval(
     `document.querySelector("[data-laser-replay]")?.classList.contains("is-shown")`,
   );
@@ -64,7 +75,7 @@ async function smokeTest(page, site) {
   await pointer("pointerup", gx - 180, gy - 330);
   await advance(1500);
 
-  // Replay, then interrupt mid-cut with a second replay click.
+  // Replay #1 (parked), then interrupt mid-cut with spam clicks: should stay on primary artwork.
   await page.eval(`document.querySelector("[data-laser-replay]").click()`);
   await advance(1500);
   const stillShown = await page.eval(
@@ -72,7 +83,27 @@ async function smokeTest(page, site) {
   );
   if (!stillShown) throw new Error("Replay button disappeared during replay");
   await page.eval(`document.querySelector("[data-laser-replay]").click()`);
-  await advance(2500);
+  await advance(12000);
+  const afterSpamEdge = await underRightEdge();
+  if (Math.abs(afterSpamEdge - initialEdge) > 10) {
+    throw new Error(`Mid-cut spam advanced easter egg (${afterSpamEdge} vs ${initialEdge})`);
+  }
+
+  // Replay #2 (parked): should cut the easter egg ("Hi :)").
+  await page.eval(`document.querySelector("[data-laser-replay]").click()`);
+  await advance(12000);
+  const eggEdge = await underRightEdge();
+  if (eggEdge >= initialEdge - 40) {
+    throw new Error(`Easter egg did not trigger on 2nd parked replay (${eggEdge} vs ${initialEdge})`);
+  }
+
+  // Replay #3 (parked): should return to primary artwork.
+  await page.eval(`document.querySelector("[data-laser-replay]").click()`);
+  await advance(12000);
+  const resetEdge = await underRightEdge();
+  if (Math.abs(resetEdge - initialEdge) > 10) {
+    throw new Error(`Did not return to primary artwork after easter egg (${resetEdge} vs ${initialEdge})`);
+  }
 
   await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: result.identifier });
 }

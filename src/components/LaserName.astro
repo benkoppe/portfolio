@@ -8,14 +8,21 @@ interface Props {
   name: string;
   font?: string;
   signature?: ScoreSpec;
+  easterEgg?: { text: string; score?: ScoreSpec };
 }
 
-const { name, font: fontPath = "src/assets/fonts/DMSerifDisplay-Regular.ttf", signature } = Astro.props;
+const {
+  name,
+  font: fontPath = "src/assets/fonts/DMSerifDisplay-Regular.ttf",
+  signature,
+  easterEgg,
+} = Astro.props;
 const fontBuf = readFileSync(resolve(process.cwd(), fontPath));
 const font = opentype.parse(
   fontBuf.buffer.slice(fontBuf.byteOffset, fontBuf.byteOffset + fontBuf.byteLength),
 );
 const data = buildArtwork(font, name, signature);
+const easterEggData = easterEgg ? buildArtwork(font, easterEgg.text, easterEgg.score) : null;
 const { w, h, glyphs, scores } = data;
 ---
 
@@ -38,6 +45,9 @@ const { w, h, glyphs, scores } = data;
     </svg>
   </button>
   <script type="application/json" is:inline data-laser-json set:html={JSON.stringify(data)} />
+  {easterEggData && (
+    <script type="application/json" is:inline data-laser-easter-egg set:html={JSON.stringify(easterEggData)} />
+  )}
 </header>
 
 <script>

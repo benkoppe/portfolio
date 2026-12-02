@@ -84,6 +84,38 @@ export const KOPPE: ScoreSpec = {
   gap: 0.16,
 };
 
+function dot(cx: number, cy: number, rx: number, ry: number): DesignPoint[] {
+  return catmullRom(
+    [
+      [cx, cy],
+      [cx + rx * 0.9, cy - ry * 0.3],
+      [cx + rx * 0.3, cy + ry],
+      [cx - rx * 0.9, cy + ry * 0.25],
+      [cx - rx * 0.2, cy - ry],
+      [cx + rx * 0.6, cy - ry * 0.45],
+    ],
+    4,
+  );
+}
+
+const SMILE_ARC: DesignPoint[] = catmullRom([
+  [180, -645],
+  [254, -555],
+  [304, -445],
+  [316, -345],
+  [298, -235],
+  [248, -135],
+  [178, -60],
+]);
+
+export const SMILEY: ScoreSpec = {
+  strokes: [dot(46, -480, 11, 13), dot(56, -225, 11, 13), SMILE_ARC],
+  refHeight: 680,
+  capHeight: 0.54,
+  tilt: (-8 * Math.PI) / 180,
+  gap: 0.22,
+};
+
 function catmullRom(pts: DesignPoint[], steps = 7): DesignPoint[] {
   const out: DesignPoint[] = [];
   const q = [pts[0], ...pts, pts[pts.length - 1]];
