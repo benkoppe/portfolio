@@ -12,7 +12,9 @@ interface Props {
 
 const { name, font: fontPath = "src/assets/fonts/DMSerifDisplay-Regular.ttf", signature } = Astro.props;
 const fontBuf = readFileSync(resolve(process.cwd(), fontPath));
-const font = opentype.parse(fontBuf.buffer.slice(fontBuf.byteOffset, fontBuf.byteOffset + fontBuf.byteLength));
+const font = opentype.parse(
+  fontBuf.buffer.slice(fontBuf.byteOffset, fontBuf.byteOffset + fontBuf.byteLength),
+);
 const data = buildArtwork(font, name, signature);
 const { w, h, glyphs, scores } = data;
 ---
