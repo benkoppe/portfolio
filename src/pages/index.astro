@@ -4,6 +4,7 @@ import { Image } from "astro:assets";
 import beartrakIcon from "../assets/projects/beartrak.png";
 import blinkIcon from "../assets/projects/blink.png";
 import nixsearchIcon from "../assets/projects/nixsearch.png";
+import optispecIcon from "../assets/projects/optispec.svg";
 import LaserName from "../components/LaserName.astro";
 import { KOPPE } from "../laser/signature";
 import "../styles/global.css";
@@ -48,6 +49,12 @@ const projects: Project[] = [
     href: "https://apps.apple.com/us/app/beartrak-for-cornell/id6737151761",
     icon: beartrakIcon,
     iconMask: "apple",
+  },
+  {
+    title: "OptiSpec",
+    description: "Molecular absorption spectra from quantum models, in JAX",
+    href: "https://github.com/benkoppe/OptiSpec",
+    icon: optispecIcon,
   },
 ];
 
@@ -141,7 +148,7 @@ const socials = [
                   src={icon}
                   alt=""
                   width={44}
-                  densities={[1, 2, 3]}
+                  densities={icon.format === "svg" ? undefined : [1, 2, 3]}
                 />
                 <span class="project-text">
                   <span class="project-title">{title}</span>
