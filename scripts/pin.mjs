@@ -3,10 +3,8 @@
 //   pnpm pin          after the change, replays the session and diffs every layer pixel by pixel
 // The page runs on a virtual clock with a seeded Math.random, so the same code draws the same
 // frames. Baselines depend on the browser build, so record and compare on the same machine.
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { retry, withSite } from "./lib/browser.mjs";
 
 const mode = process.argv[2];
 if (mode !== "record" && mode !== "compare") {
@@ -14,31 +12,6 @@ if (mode !== "record" && mode !== "compare") {
   process.exit(2);
 }
 const BASELINE = ".pin/baseline.json";
-const SITE_PORT = 4329;
-const DEBUG_PORT = 9229 + Math.floor(Math.random() * 500);
-const SITE = `http://127.0.0.1:${SITE_PORT}/`;
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function retry(attempt) {
-  for (let i = 0; i < 100; i++) {
-    try {
-      return await attempt();
-    } catch {
-      await sleep(150);
-    }
-  }
-  throw new Error("timed out");
-}
-
-function findBrowser() {
-  if (process.env.PIN_BROWSER) return process.env.PIN_BROWSER;
-  const names = ["chromium", "google-chrome-stable", "google-chrome", "brave", "brave-browser"];
-  const dirs = (process.env.PATH ?? "").split(delimiter);
-  const found = names.find((name) => dirs.some((dir) => existsSync(join(dir, name))));
-  if (!found) throw new Error("No Chromium-family browser on PATH. Set PIN_BROWSER.");
-  return found;
-}
 
 const VIRTUAL_CLOCK = `(() => {
   let now = 0;
@@ -94,73 +67,9 @@ const DIFF = `async (a, b) => {
   return { differ, max };
 }`;
 
-class Page {
-  #ws;
-  #nextId = 0;
-  #pending = new Map();
-  errors = [];
-
-  static async connect(port) {
-    const page = new Page();
-    await retry(async () => {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
-      await new Promise((resolve, reject) => {
-        ws.onopen = resolve;
-        ws.onerror = reject;
-      });
-      page.#ws = ws;
-    });
-    page.#ws.onmessage = (message) => page.#receive(JSON.parse(message.data));
-    await page.send("Page.enable");
-    await page.send("Runtime.enable");
-    return page;
-  }
-
-  #receive(msg) {
-    if (msg.method === "Runtime.exceptionThrown") {
-      const details = msg.params.exceptionDetails;
-      this.errors.push(details.exception?.description ?? details.text);
-    }
-    if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") {
-      this.errors.push(msg.params.args.map((a) => a.value ?? a.description).join(" "));
-    }
-    const resolve = this.#pending.get(msg.id);
-    if (resolve) {
-      this.#pending.delete(msg.id);
-      resolve(msg);
-    }
-  }
-
-  send(method, params = {}) {
-    const id = ++this.#nextId;
-    return new Promise((resolve) => {
-      this.#pending.set(id, resolve);
-      this.#ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  async eval(expression) {
-    const { result } = await this.send("Runtime.evaluate", {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-    });
-    if (result.exceptionDetails)
-      throw new Error(result.exceptionDetails.exception?.description ?? expression);
-    return result.result.value;
-  }
-}
-
-async function session(page) {
-  await page.send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 800,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+async function session(page, site) {
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: VIRTUAL_CLOCK });
-  await page.send("Page.navigate", { url: SITE });
+  await page.send("Page.navigate", { url: site });
   await retry(async () => {
     if (!(await page.eval(`document.querySelectorAll("canvas").length >= 5`))) throw new Error("not ready");
   });
@@ -243,34 +152,8 @@ async function compare(page, base, current) {
   return report;
 }
 
-const profile = mkdtempSync(join(tmpdir(), "pin-"));
-const server = spawn(
-  "node_modules/.bin/astro",
-  ["preview", "--host", "127.0.0.1", "--port", String(SITE_PORT)],
-  {
-    stdio: "ignore",
-  },
-);
-const browser = spawn(
-  findBrowser(),
-  [
-    "--headless=new",
-    `--remote-debugging-port=${DEBUG_PORT}`,
-    `--user-data-dir=${profile}`,
-    "--no-first-run",
-    "--hide-scrollbars",
-    "about:blank",
-  ],
-  { stdio: "ignore" },
-);
-
-let exitCode = 1;
-try {
-  await retry(async () => {
-    if (!(await fetch(SITE)).ok) throw new Error("not serving");
-  });
-  const page = await Page.connect(DEBUG_PORT);
-  const current = await session(page);
+const exitCode = await withSite("preview", async (page, site) => {
+  const current = await session(page, site);
   if (page.errors.length) console.error(`page errors:\n  ${page.errors.join("\n  ")}`);
   const frameCount = Object.keys(current.frames).length;
 
@@ -278,21 +161,13 @@ try {
     mkdirSync(".pin", { recursive: true });
     writeFileSync(BASELINE, JSON.stringify(current));
     console.log(`Recorded ${frameCount} frames to ${BASELINE}.`);
-    exitCode = page.errors.length ? 1 : 0;
-  } else {
-    if (!existsSync(BASELINE)) throw new Error(`No baseline. Run pnpm pin:record before the change.`);
-    const report = await compare(page, JSON.parse(readFileSync(BASELINE, "utf8")), current);
-    for (const line of report) console.log(line);
-    const ok = !report.length && !page.errors.length;
-    console.log(ok ? `Equivalent. All ${frameCount} frames match the baseline.` : "Not equivalent.");
-    exitCode = ok ? 0 : 1;
+    return page.errors.length ? 1 : 0;
   }
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-} finally {
-  browser.kill();
-  server.kill();
-  await sleep(300);
-  rmSync(profile, { recursive: true, force: true });
-}
+  if (!existsSync(BASELINE)) throw new Error("No baseline. Run pnpm pin:record before the change.");
+  const report = await compare(page, JSON.parse(readFileSync(BASELINE, "utf8")), current);
+  for (const line of report) console.log(line);
+  const ok = !report.length && !page.errors.length;
+  console.log(ok ? `Equivalent. All ${frameCount} frames match the baseline.` : "Not equivalent.");
+  return ok ? 0 : 1;
+});
 process.exit(exitCode);
