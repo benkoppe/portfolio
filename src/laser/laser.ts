@@ -12,10 +12,19 @@ const FX_BLEED_PX = 160;
 const DPR_CAP = 2;
 const REPLAY_GAP_PX = 10;
 
-type Phase =
-  | { name: "cutting"; startedAt: number; lastT: number }
-  | { name: "homing"; startedAt: number; from: Pt }
-  | { name: "parked" };
+interface CuttingPhase {
+  name: "cutting";
+  startedAt: number;
+  lastT: number;
+}
+
+interface HomingPhase {
+  name: "homing";
+  startedAt: number;
+  from: Pt;
+}
+
+type Phase = CuttingPhase | HomingPhase | { name: "parked" };
 
 interface Job {
   width: number;
@@ -35,18 +44,27 @@ function stroke(ctx: CanvasRenderingContext2D, track: Pt[], width: number, color
   ctx.stroke();
 }
 
-export function initLaser(root: HTMLElement) {
+/** Starts the cut, and returns a function that removes everything it added to the page. */
+export function initLaser(root: HTMLElement): (() => void) | undefined {
   const json = root.querySelector<HTMLScriptElement>("[data-laser-json]");
   const slot = root.querySelector<HTMLElement>("[data-laser-slot]");
   if (!json || !slot) return;
   const data: LaserData = JSON.parse(json.textContent ?? "");
 
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const canvases: HTMLCanvasElement[] = [];
+  const canvas = (className: string) => {
+    const el = document.createElement("canvas");
+    el.className = className;
+    el.setAttribute("aria-hidden", "true");
+    canvases.push(el);
+    return el;
+  };
   const layer = (name: string) => {
-    const canvas = document.createElement("canvas");
-    canvas.className = `laser-layer laser-${name}`;
-    canvas.setAttribute("aria-hidden", "true");
-    root.prepend(canvas);
-    return context2d(canvas);
+    const el = canvas(`laser-layer laser-${name}`);
+    root.prepend(el);
+    return context2d(el);
   };
   const fxCtx = layer("fx");
   const kerf = layer("kerf");
@@ -55,11 +73,25 @@ export function initLaser(root: HTMLElement) {
   const fx = createFx(fxCtx);
   const replayButton = root.querySelector<HTMLButtonElement>("[data-laser-replay]");
 
+  // One animation frame drives both the cut and the physics, physics first.
+  let frameId = 0;
+  let physicsDue = false;
+  const requestFrame = () => {
+    if (!frameId) frameId = requestAnimationFrame(tick);
+  };
+
   const style = getComputedStyle(root);
   const underColor = style.getPropertyValue("--under").trim() || "#1f1c19";
+  const physicsCanvas = canvas("laser-physics");
+  document.body.append(physicsCanvas);
   const physics = createPhysics({
-    fill: style.getPropertyValue("--wood").trim() || "#f0e5d1",
-    edge: "rgba(52,30,14,0.85)",
+    ctx: context2d(physicsCanvas),
+    colors: { fill: style.getPropertyValue("--wood").trim() || "#f0e5d1", edge: "rgba(52,30,14,0.85)" },
+    requestFrame: () => {
+      physicsDue = true;
+      requestFrame();
+    },
+    signal,
   });
 
   const slow = Number(new URLSearchParams(location.search).get("slow")) || 1;
@@ -86,7 +118,16 @@ export function initLaser(root: HTMLElement) {
 
   let job = layout();
   let phase: Phase = { name: "parked" };
-  let raf = 0;
+
+  function tick(now: number) {
+    frameId = 0;
+    if (physicsDue) {
+      physicsDue = false;
+      physics.frame(now);
+    }
+    if (phase.name === "cutting") cutFrame(phase, now);
+    else if (phase.name === "homing") homeFrame(phase, now);
+  }
 
   function burn(track: Pt[], kind: BeamKind) {
     if (track.length < 2) return;
@@ -140,27 +181,26 @@ export function initLaser(root: HTMLElement) {
     );
   }
 
+  /** Cutting and homing animate, so entering either asks for a frame. */
   function setPhase(next: Phase) {
     phase = next;
     syncObstacles();
+    if (next.name !== "parked") requestFrame();
   }
 
   function play() {
-    cancelAnimationFrame(raf);
     job = layout();
     clearSheet();
     if (reduced) return renderFinished();
     fx.idle(job.path.start);
     setPhase({ name: "cutting", startedAt: performance.now(), lastT: 0 });
-    raf = requestAnimationFrame(cutFrame);
   }
 
-  function cutFrame(now: number) {
-    if (phase.name !== "cutting") return;
+  function cutFrame(cutting: CuttingPhase, now: number) {
     const { path, sheet } = job;
-    const t = (now - phase.startedAt) / 1000 / slow;
-    const last = phase.lastT;
-    phase.lastT = t;
+    const t = (now - cutting.startedAt) / 1000 / slow;
+    const last = cutting.lastT;
+    cutting.lastT = t;
     const freed: Piece[] = [];
     for (const m of path.moves) {
       if (m.kind !== "cut" && m.kind !== "score") continue;
@@ -174,7 +214,7 @@ export function initLaser(root: HTMLElement) {
       physics.add(piece, viewportOrigin(), sheet.bodyStep);
     }
     fx.frame(path, t, Math.max(0, t - last));
-    if (t < path.duration) raf = requestAnimationFrame(cutFrame);
+    if (t < path.duration) requestFrame();
     else park();
   }
 
@@ -201,18 +241,15 @@ export function initLaser(root: HTMLElement) {
 
   function replay() {
     if (reduced) return play();
-    cancelAnimationFrame(raf);
     setPhase({ name: "homing", startedAt: performance.now(), from: fx.head });
     physics.home(RESET_S * slow * 1000, viewportOrigin);
-    raf = requestAnimationFrame(homeFrame);
   }
 
-  function homeFrame(now: number) {
-    if (phase.name !== "homing") return;
-    const a = clamp((now - phase.startedAt) / 1000 / slow / RESET_S, 0, 1);
+  function homeFrame(homing: HomingPhase, now: number) {
+    const a = clamp((now - homing.startedAt) / 1000 / slow / RESET_S, 0, 1);
     root.style.setProperty("--laser-heal", String(1 - smoothstep(HOME_FLIGHT, 1, a)));
-    fx.idle(lerp(phase.from, job.path.start, easeInOut(a)));
-    if (a < 1) raf = requestAnimationFrame(homeFrame);
+    fx.idle(lerp(homing.from, job.path.start, easeInOut(a)));
+    if (a < 1) requestFrame();
     else {
       physics.clear();
       play();
@@ -220,17 +257,24 @@ export function initLaser(root: HTMLElement) {
   }
 
   let lastWidth = root.getBoundingClientRect().width;
-  new ResizeObserver(() => {
+  const resizeObserver = new ResizeObserver(() => {
     const w = root.getBoundingClientRect().width;
     if (Math.abs(w - lastWidth) < 1) return;
     lastWidth = w;
-    cancelAnimationFrame(raf);
     job = layout();
     renderFinished();
-  }).observe(root);
+  });
+  resizeObserver.observe(root);
   // The machine scrolls with the page, but the letters are fixed to the viewport.
-  addEventListener("scroll", syncObstacles, { passive: true });
-  replayButton?.addEventListener("click", replay);
+  addEventListener("scroll", syncObstacles, { passive: true, signal });
+  replayButton?.addEventListener("click", replay, { signal });
 
   play();
+
+  return () => {
+    lifetime.abort();
+    resizeObserver.disconnect();
+    cancelAnimationFrame(frameId);
+    for (const el of canvases) el.remove();
+  };
 }

@@ -86,7 +86,19 @@ interface Homing {
   readonly from: ReadonlyMap<Body, Placement>;
 }
 
+export interface PhysicsOptions {
+  /** A viewport-sized canvas the caller has placed on the page. */
+  ctx: CanvasRenderingContext2D;
+  colors: { fill: string; edge: string };
+  /** Asks the caller to call `frame` on the next animation frame. */
+  requestFrame: () => void;
+  /** Removes every listener the simulation adds when aborted. */
+  signal: AbortSignal;
+}
+
 export interface Physics {
+  /** Steps and draws one animation frame. Only call it after `requestFrame`. */
+  frame(now: number): void;
   add(cutout: Cutout, origin: Pt, step: number): void;
   /** Flies every piece back to its hole over `ms`. `origin` is re-read since the page may scroll. */
   home(ms: number, origin: () => Pt): void;
@@ -147,13 +159,8 @@ function pointVelocity({ body, offset }: ContactSide): Pt {
 
 const key = (ix: number, iy: number) => (ix + 2048) * 4096 + (iy + 2048);
 
-export function createPhysics(colors: { fill: string; edge: string }): Physics {
+export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOptions): Physics {
   const hit = context2d(document.createElement("canvas"));
-  const cv = document.createElement("canvas");
-  cv.className = "laser-physics";
-  cv.setAttribute("aria-hidden", "true");
-  document.body.appendChild(cv);
-  const ctx = context2d(cv);
 
   let width = 0;
   let height = 0;
@@ -169,8 +176,8 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     width = document.documentElement.clientWidth;
     height = window.innerHeight;
     dpr = Math.min(2, window.devicePixelRatio || 1);
-    cv.width = Math.round(width * dpr);
-    cv.height = Math.round(height * dpr);
+    ctx.canvas.width = Math.round(width * dpr);
+    ctx.canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     for (const b of bodies) {
       b.x = clamp(b.x, b.shape.bound * 0.3, Math.max(b.shape.bound * 0.3, width - b.shape.bound * 0.3));
@@ -179,7 +186,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     render(performance.now());
     kick();
   }
-  addEventListener("resize", resize);
+  addEventListener("resize", resize, { signal });
   resize();
 
   function wake(b: Body) {
@@ -567,13 +574,13 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     }
   }
 
-  function loop(now: number) {
+  function frame(now: number) {
     const dt = Math.min(1 / 30, (now - last) / 1000);
     last = now;
     if (!homing && dt > 0) for (let i = 0; i < SUBSTEPS; i++) step(dt / SUBSTEPS);
     render(now);
     const homingActive = homing && now - homing.start < homing.dur;
-    if (bodies.length && (drag || homingActive || bodies.some((b) => !b.asleep))) requestAnimationFrame(loop);
+    if (bodies.length && (drag || homingActive || bodies.some((b) => !b.asleep))) requestFrame();
     else running = false;
   }
 
@@ -581,7 +588,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     if (running) return;
     running = true;
     last = performance.now();
-    requestAnimationFrame(loop);
+    requestFrame();
   }
 
   function pick(x: number, y: number): { body: Body; anchor: Pt } | null {
@@ -619,35 +626,40 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
       document.documentElement.classList.add("laser-dragging");
       kick();
     },
-    { passive: false },
+    { passive: false, signal },
   );
-  addEventListener("pointermove", (e) => {
-    if (drag && e.pointerId === drag.pointerId) {
-      drag.target = { x: e.clientX, y: e.clientY };
-      return;
-    }
-    if (e.pointerType === "mouse" && bodies.length && !homing) {
-      document.documentElement.classList.toggle("laser-grabbable", !!pick(e.clientX, e.clientY));
-    }
-  });
+  addEventListener(
+    "pointermove",
+    (e) => {
+      if (drag && e.pointerId === drag.pointerId) {
+        drag.target = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      if (e.pointerType === "mouse" && bodies.length && !homing) {
+        document.documentElement.classList.toggle("laser-grabbable", !!pick(e.clientX, e.clientY));
+      }
+    },
+    { signal },
+  );
   const release = (e: PointerEvent) => {
     if (!drag || e.pointerId !== drag.pointerId) return;
     drag = null;
     document.documentElement.classList.remove("laser-dragging");
     kick();
   };
-  addEventListener("pointerup", release);
-  addEventListener("pointercancel", release);
+  addEventListener("pointerup", release, { signal });
+  addEventListener("pointercancel", release, { signal });
   addEventListener(
     "touchstart",
     (e) => {
       const t = e.touches[0];
       if (t && !homing && pick(t.clientX, t.clientY)) e.preventDefault();
     },
-    { passive: false },
+    { passive: false, signal },
   );
 
   return {
+    frame,
     add,
     home(ms: number, origin: () => Pt) {
       if (!bodies.length) return;
