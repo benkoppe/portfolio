@@ -5,15 +5,7 @@ import { clamp, easeInOut, lerp, smoothstep, type Point } from "./geometry";
 import { CARRIAGE_H, machineFootprint, paintMachine, parkPosition } from "./machine";
 import { bodyStepFor, createPhysics } from "./physics/index";
 import { layoutSheet, type Piece, type Sheet } from "./sheet";
-import {
-  activeTrails,
-  planToolpath,
-  poseAt,
-  sweep,
-  type BeamMode,
-  type HeadPose,
-  type Toolpath,
-} from "./toolpath";
+import { planToolpath, type BurnKind, type GlowPoint, type HeadPose, type Toolpath } from "./toolpath";
 
 const RESET_S = 0.9;
 /** Share of the homing reset spent flying letters home; the rest fades shadows and charred edges. */
@@ -22,8 +14,8 @@ const FX_BLEED_PX = 160;
 const REPLAY_GAP_PX = 10;
 
 const SCORCH_COLOR = "#5a3418";
-const SCORCH_WIDTH: Record<BeamMode, number> = { cut: 7, score: 4.5 };
-const KERF_WIDTH: Record<BeamMode, number> = { cut: 1.1, score: 1.7 };
+const SCORCH_WIDTH: Record<BurnKind, number> = { cut: 7, score: 4.5 };
+const KERF_WIDTH: Record<BurnKind, number> = { cut: 1.1, score: 1.7 };
 
 type Phase =
   | { name: "parked" }
@@ -59,8 +51,9 @@ function strokePolyline(
 /** Starts the cut, and returns a function that removes everything it added to the page. */
 export function initLaser(root: HTMLElement): (() => void) | undefined {
   const json = root.querySelector<HTMLScriptElement>("[data-laser-json]");
-  const slot = root.querySelector<HTMLElement>("[data-laser-slot]");
-  if (!json || !slot) return;
+  const maybeSlot = root.querySelector<HTMLElement>("[data-laser-slot]");
+  if (!json || !maybeSlot) return;
+  const slotEl = maybeSlot;
   const data: LaserData = JSON.parse(json.textContent ?? "");
 
   const lifetime = new AbortController();
@@ -116,7 +109,7 @@ export function initLaser(root: HTMLElement): (() => void) | undefined {
 
   function computeJob(): Job {
     const header = root.getBoundingClientRect();
-    const slotRect = slot!.getBoundingClientRect();
+    const slotRect = slotEl.getBoundingClientRect();
     const width = header.width;
     const height = header.height;
     const dpr = cappedDpr();
@@ -148,18 +141,22 @@ export function initLaser(root: HTMLElement): (() => void) | undefined {
     paintMachine(fxCtx, headPose, job.width, job.dpr);
   }
 
-  function paintActiveOverlay(pose: HeadPose, time: number, dt: number) {
+  function paintActiveOverlay(
+    pose: HeadPose,
+    trails: readonly (readonly GlowPoint[])[],
+    time: number,
+    dt: number,
+  ) {
     headPose = pose;
     fxCtx.clearRect(0, 0, job.width, job.height + FX_BLEED_PX);
-    const trails = activeTrails(job.path, time, TRAIL_GLOW_S);
     cutFx.render(fxCtx, job.dpr, pose, trails, time, dt);
     paintMachine(fxCtx, pose, job.width, job.dpr);
   }
 
-  function burnTrack(track: readonly Point[], mode: BeamMode) {
+  function burnTrack(track: readonly Point[], kind: BurnKind) {
     if (track.length < 2) return;
-    strokePolyline(scorchCtx, track, SCORCH_WIDTH[mode], SCORCH_COLOR);
-    strokePolyline(kerfCtx, track, KERF_WIDTH[mode], underColor);
+    strokePolyline(scorchCtx, track, SCORCH_WIDTH[kind], SCORCH_COLOR);
+    strokePolyline(kerfCtx, track, KERF_WIDTH[kind], underColor);
   }
 
   function punchHole(piece: Piece) {
@@ -226,7 +223,10 @@ export function initLaser(root: HTMLElement): (() => void) | undefined {
 
   function renderFinished() {
     clearSheet();
-    for (const outline of job.sheet.outlines) burnTrack([...outline.points, outline.points[0]], "cut");
+    for (const glyph of job.sheet.glyphs) {
+      for (const hole of glyph.holes) burnTrack([...hole.points, hole.points[0]], "cut");
+      for (const piece of glyph.pieces) burnTrack([...piece.outline.points, piece.outline.points[0]], "cut");
+    }
     burnTrack(job.sheet.signature, "score");
     job.sheet.pieces.forEach(punchHole);
     park();
@@ -257,27 +257,19 @@ export function initLaser(root: HTMLElement): (() => void) | undefined {
   function cutFrame(now: number) {
     if (phase.name !== "cutting") return;
     phase.startedAt ??= now;
-    const { path, bodyStep } = job;
     const t = Math.max(0, (now - phase.startedAt) / 1000 / slow);
     const prevT = phase.lastT;
     phase.lastT = t;
 
-    const freed: Piece[] = [];
-    for (const move of path.moves) {
-      if (move.kind !== "beam") continue;
-      const from = clamp(prevT, move.start, move.end);
-      const to = clamp(t, move.start, move.end);
-      if (to > from) burnTrack(sweep(move.points, from, to), move.mode);
-      if (move.frees && prevT < move.end && move.end <= t) freed.push(move.frees);
-    }
-
-    for (const piece of freed) {
+    const step = job.path.step(prevT, t, TRAIL_GLOW_S);
+    for (const stroke of step.burned) burnTrack(stroke.points, stroke.kind);
+    for (const piece of step.freed) {
       punchHole(piece);
-      physics.add(piece, viewportOrigin(), bodyStep);
+      physics.add(piece, viewportOrigin(), job.bodyStep);
     }
 
-    paintActiveOverlay(poseAt(path, t), t, Math.max(0, t - prevT));
-    if (t < path.duration) requestFrame();
+    paintActiveOverlay(step.pose, step.trails, t, Math.max(0, t - prevT));
+    if (t < job.path.duration) requestFrame();
     else park();
   }
 

@@ -4,7 +4,7 @@ import type { HeadPose } from "./toolpath";
 
 const RAIL_WIDTH = 22;
 const RAIL_OVERSHOOT = 60;
-export const CARRIAGE_W = 54;
+const CARRIAGE_W = 54;
 export const CARRIAGE_H = 48;
 const PARK_EDGE_MARGIN = 40;
 const NOZZLE_HOUSING_RADIUS = 15;

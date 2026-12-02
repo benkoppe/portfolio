@@ -1,6 +1,5 @@
 import { setShadow } from "./canvas";
-import { clamp } from "./geometry";
-import type { HeadPose, TimedPoint } from "./toolpath";
+import type { GlowPoint, HeadPose } from "./toolpath";
 
 interface Particle {
   x: number;
@@ -88,15 +87,14 @@ export function createCutFx() {
   function paintTrails(
     ctx: CanvasRenderingContext2D,
     dpr: number,
-    trails: readonly (readonly TimedPoint[])[],
-    time: number,
+    trails: readonly (readonly GlowPoint[])[],
   ) {
     for (const points of trails) {
       ctx.save();
       ctx.lineCap = "round";
       setShadow(ctx, dpr, "rgba(255,120,30,0.9)", 8);
       for (let i = 1; i < points.length; i++) {
-        const heat = 1 - clamp((time - points[i].t) / TRAIL_GLOW_S, 0, 1);
+        const { heat } = points[i];
         ctx.strokeStyle = heatColor(heat, heat * 0.95);
         ctx.lineWidth = 0.8 + 1.6 * heat;
         ctx.beginPath();
@@ -126,8 +124,7 @@ export function createCutFx() {
     ctx.save();
     ctx.lineCap = "round";
     for (const spark of sparks) {
-      const age = (time - spark.born) / spark.life;
-      const coolness = 1 - age;
+      const coolness = 1 - (time - spark.born) / spark.life;
       ctx.strokeStyle = heatColor(coolness, coolness);
       ctx.lineWidth = 1.1 * coolness + 0.3;
       ctx.beginPath();
@@ -162,11 +159,11 @@ export function createCutFx() {
       ctx: CanvasRenderingContext2D,
       dpr: number,
       pose: HeadPose,
-      trails: readonly (readonly TimedPoint[])[],
+      trails: readonly (readonly GlowPoint[])[],
       time: number,
       dt: number,
     ) {
-      paintTrails(ctx, dpr, trails, time);
+      paintTrails(ctx, dpr, trails);
       emitParticles(pose, time, dt);
       advanceParticles(time, dt);
       paintSmoke(ctx, time);

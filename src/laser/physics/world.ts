@@ -229,7 +229,10 @@ export class PhysicsWorld {
       trail: [{ pinX: pin.x, pinY: pin.y, angle: body.angle, t: 0 }],
     };
     const index = this.bodies.indexOf(body);
-    if (index >= 0) this.bodies.push(...this.bodies.splice(index, 1));
+    if (index >= 0) {
+      this.bodies.splice(index, 1);
+      this.bodies.push(body);
+    }
   }
 
   moveDrag(pointerId: number, at: Point): boolean {
@@ -283,24 +286,24 @@ export class PhysicsWorld {
   }
 
   stepFrame(dt: number) {
-    if (dt > 0) {
-      const substeps = this.substepsFor(dt);
-      const subDt = dt / substeps;
-      for (let i = 0; i < substeps; i++) {
-        const dragTarget = this.drag ? lerp(this.drag.from, this.drag.target, (i + 1) / substeps) : null;
-        this.stepSubstep(subDt, dragTarget);
-      }
+    if (dt <= 0) {
+      if (this.drag) this.drag.from = this.drag.target;
+      return;
+    }
+    const substeps = this.substepsFor(dt);
+    const subDt = dt / substeps;
+    for (let i = 0; i < substeps; i++) {
+      const dragTarget = this.drag ? lerp(this.drag.from, this.drag.target, (i + 1) / substeps) : null;
+      this.stepSubstep(subDt, dragTarget);
     }
     if (this.drag) {
       this.drag.from = this.drag.target;
-      if (dt > 0) {
-        this.drag.elapsed += dt;
-        const { body, anchor, trail, elapsed } = this.drag;
-        const pin = pinWorld(body, anchor);
-        trail.push({ pinX: pin.x, pinY: pin.y, angle: body.angle, t: elapsed });
-        const cutoff = elapsed - THROW_HISTORY_S;
-        while (trail.length > 2 && trail[1].t < cutoff) trail.shift();
-      }
+      this.drag.elapsed += dt;
+      const { body, anchor, trail, elapsed } = this.drag;
+      const pin = pinWorld(body, anchor);
+      trail.push({ pinX: pin.x, pinY: pin.y, angle: body.angle, t: elapsed });
+      const cutoff = elapsed - THROW_HISTORY_S;
+      while (trail.length > 2 && trail[1].t < cutoff) trail.shift();
     }
   }
 
@@ -324,12 +327,11 @@ export class PhysicsWorld {
    * Holds the dragged letter by a pin at the grabbed point, moving it toward `target` by the end
    * of the substep. Capped like any other substep so blocked letters push rather than tunnel.
    */
-  private applyPinConstraint(dt: number, target: Point | null) {
-    if (!this.drag || !target) return;
-    const body = this.drag.body;
+  private applyPinConstraint(drag: DragState, dt: number, target: Point) {
+    const body = drag.body;
     wake(body);
 
-    const offset = rotate(this.drag.anchor, Math.cos(body.angle), Math.sin(body.angle));
+    const offset = rotate(drag.anchor, Math.cos(body.angle), Math.sin(body.angle));
     const pinVx = body.vx - body.spin * offset.y;
     const pinVy = body.vy + body.spin * offset.x;
 
@@ -369,7 +371,7 @@ export class PhysicsWorld {
       body.spin *= SPIN_KEPT_PER_S ** dt;
     }
 
-    this.applyPinConstraint(dt, dragTarget);
+    if (this.drag && dragTarget) this.applyPinConstraint(this.drag, dt, dragTarget);
 
     const contacts: Contact[] = [];
     for (const body of this.bodies) {

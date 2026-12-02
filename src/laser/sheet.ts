@@ -22,7 +22,6 @@ export interface Glyph {
 /** Cuttable artwork laid out in header-local CSS px. */
 export interface Sheet {
   glyphs: Glyph[];
-  outlines: Outline[];
   pieces: Piece[];
   signature: Point[];
 }
@@ -37,9 +36,9 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
   const matrix = new DOMMatrix([scale, 0, 0, scale, originX, originY]);
   const fontStep = SAMPLE_SPACING_PX / scale;
 
-  const contours = withSvgPathSampler((samplePath) =>
-    data.glyphs.flatMap((glyphContours, glyphIndex) =>
-      glyphContours.map((d) => {
+  const glyphs = withSvgPathSampler((samplePath) =>
+    data.glyphs.map((glyphContours): Glyph => {
+      const own = glyphContours.map((d) => {
         samplePath.setAttribute("d", d);
         const totalLength = samplePath.getTotalLength();
         const sampleCount = Math.max(8, Math.ceil(totalLength / fontStep));
@@ -50,45 +49,38 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
         }
         const path = new Path2D();
         path.addPath(new Path2D(d), matrix);
-        return { glyphIndex, outline: { points, path }, depth: 0 };
-      }),
-    ),
-  );
+        return { outline: { points, path }, depth: 0 };
+      });
 
-  // Within a glyph, odd nesting depth is a counter (hole) and even nesting depth is a letter body.
-  for (const contour of contours) {
-    let depth = 0;
-    for (const other of contours) {
-      if (other === contour || other.glyphIndex !== contour.glyphIndex) continue;
-      if (pointInPolygon(contour.outline.points[0], other.outline.points)) depth++;
-    }
-    contour.depth = depth;
-  }
-
-  const glyphs: Glyph[] = data.glyphs.map((_, glyphIndex) => {
-    const own = contours.filter((c) => c.glyphIndex === glyphIndex);
-    const holes = own.filter((c) => c.depth % 2 === 1).map((c) => c.outline);
-    const pieces = own
-      .filter((c) => c.depth % 2 === 0)
-      .map((body): Piece => {
-        const path = new Path2D();
-        path.addPath(body.outline.path);
-        for (const candidate of own) {
-          if (
-            candidate.depth === body.depth + 1 &&
-            pointInPolygon(candidate.outline.points[0], body.outline.points)
-          ) {
-            path.addPath(candidate.outline.path);
+      // Within a glyph, odd nesting depth is a counter (hole) and even nesting depth is a letter body.
+      for (const contour of own) {
+        for (const other of own) {
+          if (other !== contour && pointInPolygon(contour.outline.points[0], other.outline.points)) {
+            contour.depth++;
           }
         }
-        return {
-          outline: body.outline,
-          path,
-          bbox: boundsOf(body.outline.points),
-        };
-      });
-    return { holes, pieces };
-  });
+      }
+
+      const holes = own.filter((c) => c.depth % 2 === 1).map((c) => c.outline);
+      const pieces = own
+        .filter((c) => c.depth % 2 === 0)
+        .map((body): Piece => {
+          const path = new Path2D();
+          path.addPath(body.outline.path);
+          for (const candidate of own) {
+            if (
+              candidate.depth === body.depth + 1 &&
+              pointInPolygon(candidate.outline.points[0], body.outline.points)
+            ) {
+              path.addPath(candidate.outline.path);
+            }
+          }
+          return { outline: body.outline, path, bbox: boundsOf(body.outline.points) };
+        });
+
+      return { holes, pieces };
+    }),
+  );
 
   const rawSignature: Point[] = [];
   for (let i = 0; i + 1 < data.sig.length; i += 2) {
@@ -97,7 +89,6 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
 
   return {
     glyphs,
-    outlines: contours.map((c) => c.outline),
     pieces: glyphs.flatMap((g) => g.pieces),
     signature: rawSignature.length ? resamplePolyline(rawSignature, SAMPLE_SPACING_PX) : [],
   };

@@ -251,7 +251,6 @@ export function collectPairContacts(
 export function solveContact(contact: Contact) {
   const { a, b, normal } = contact;
   const bodyA = a.body;
-  const bodyB = b?.body ?? null;
   const nx = normal.x;
   const ny = normal.y;
 
@@ -268,10 +267,10 @@ export function solveContact(contact: Contact) {
   bodyA.vx += pnx * a.invMass;
   bodyA.vy += pny * a.invMass;
   bodyA.spin += a.invInertia * (a.offset.x * pny - a.offset.y * pnx);
-  if (b && bodyB) {
-    bodyB.vx -= pnx * b.invMass;
-    bodyB.vy -= pny * b.invMass;
-    bodyB.spin -= b.invInertia * (b.offset.x * pny - b.offset.y * pnx);
+  if (b) {
+    b.body.vx -= pnx * b.invMass;
+    b.body.vy -= pny * b.invMass;
+    b.body.spin -= b.invInertia * (b.offset.x * pny - b.offset.y * pnx);
   }
 
   // Friction (tangent) impulse.
@@ -290,9 +289,9 @@ export function solveContact(contact: Contact) {
   bodyA.vx += ptx * a.invMass;
   bodyA.vy += pty * a.invMass;
   bodyA.spin += a.invInertia * (a.offset.x * pty - a.offset.y * ptx);
-  if (b && bodyB) {
-    bodyB.vx -= ptx * b.invMass;
-    bodyB.vy -= pty * b.invMass;
-    bodyB.spin -= b.invInertia * (b.offset.x * pty - b.offset.y * ptx);
+  if (b) {
+    b.body.vx -= ptx * b.invMass;
+    b.body.vy -= pty * b.invMass;
+    b.body.spin -= b.invInertia * (b.offset.x * pty - b.offset.y * ptx);
   }
 }

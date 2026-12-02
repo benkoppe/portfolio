@@ -1,39 +1,46 @@
 import { clamp, dist, easeInOut, lerp, smoothstep, type Point } from "./geometry";
-import type { Piece, Sheet } from "./sheet";
+import type { Outline, Piece, Sheet } from "./sheet";
 
-/** A point along a beam path with the absolute toolpath time (in seconds) it is reached. */
-export interface TimedPoint extends Point {
-  t: number;
-}
+export type BurnKind = "cut" | "score";
 
-export type BeamMode = "cut" | "score";
-
-export type Move =
-  | { kind: "dwell"; start: number; end: number; at: Point }
-  | { kind: "travel"; start: number; end: number; from: Point; to: Point }
-  | { kind: "pierce"; start: number; end: number; at: Point }
-  | {
-      kind: "beam";
-      mode: BeamMode;
-      start: number;
-      end: number;
-      points: TimedPoint[];
-      frees: Piece | null;
-    };
-
-export interface Toolpath {
-  moves: Move[];
-  duration: number;
-  /** Where the head waits before the first cut, and returns to on replay. */
-  start: Point;
+export interface GlowPoint extends Point {
+  /** Normalized heat in `[0, 1]` (1 = freshly burned, 0 = cooled). */
+  heat: number;
 }
 
 /** `pierce` falls from 1 to 0 through a pierce, and is 0 while cutting. */
 export type HeadPose = { at: Point; firing: false } | { at: Point; firing: true; pierce: number };
 
-const FEED_PX_S: Record<BeamMode, number> = { cut: 820, score: 1500 };
-const CORNER_SLOWDOWN: Record<BeamMode, number> = { cut: 0.72, score: 0.45 };
-const PIERCE_S: Record<BeamMode, number> = { cut: 0.07, score: 0.03 };
+export interface ToolpathStep {
+  pose: HeadPose;
+  burned: { kind: BurnKind; points: Point[] }[];
+  freed: Piece[];
+  trails: GlowPoint[][];
+}
+
+export interface Toolpath {
+  /** Where the head waits before the first cut, and returns to on replay. */
+  readonly start: Point;
+  readonly duration: number;
+  /** Evaluates one frame interval `[prevTime, time]` in a single pass over the toolpath. */
+  step(prevTime: number, time: number, trailWindow: number): ToolpathStep;
+}
+
+/** A point along a cut or score stroke with its move-local time in `[0, duration]`. */
+interface TimedPoint extends Point {
+  t: number;
+}
+
+type Move =
+  | { kind: "dwell"; duration: number }
+  | { kind: "travel"; duration: number; to: Point }
+  | { kind: "pierce"; duration: number }
+  | { kind: "cut"; duration: number; points: TimedPoint[]; frees?: Piece }
+  | { kind: "score"; duration: number; points: TimedPoint[] };
+
+const FEED_PX_S: Record<BurnKind, number> = { cut: 820, score: 1500 };
+const CORNER_SLOWDOWN: Record<BurnKind, number> = { cut: 0.72, score: 0.45 };
+const PIERCE_S: Record<BurnKind, number> = { cut: 0.07, score: 0.03 };
 const TRAVEL_PX_S = 1700;
 const TRAVEL_MIN_S = 0.14;
 const HOLD_S = 0.35;
@@ -44,124 +51,177 @@ const SMOOTHING_RADIUS = 6;
 
 /** Plans each glyph's counters, then its bodies, nearest first. Then the signature, and back to `park`. */
 export function planToolpath(sheet: Sheet, park: Point): Toolpath {
-  const planned: { mode: BeamMode; points: Point[]; frees: Piece | null }[] = [];
+  const strokes: ({ kind: "cut"; points: Point[]; frees?: Piece } | { kind: "score"; points: Point[] })[] =
+    [];
   let cursor: Point = { x: 0, y: 0 };
 
   for (const glyph of sheet.glyphs) {
-    const groups = [
-      glyph.holes.map((outline) => ({ outline, frees: null as Piece | null })),
-      glyph.pieces.map((piece) => ({ outline: piece.outline, frees: piece as Piece | null })),
+    const groups: { outline: Outline; frees?: Piece }[][] = [
+      glyph.holes.map((outline) => ({ outline })),
+      glyph.pieces.map((piece) => ({ outline: piece.outline, frees: piece })),
     ];
 
     for (const remaining of groups) {
       while (remaining.length) {
-        let bestContour = 0;
-        let bestPoint = 0;
-        let bestDist = Infinity;
-        for (let ci = 0; ci < remaining.length; ci++) {
-          const { points } = remaining[ci].outline;
-          for (let i = 0; i < points.length; i += 3) {
-            const d = dist(cursor, points[i]);
-            if (d < bestDist) {
-              bestDist = d;
-              bestContour = ci;
-              bestPoint = i;
-            }
-          }
-        }
-        const { outline, frees } = remaining.splice(bestContour, 1)[0];
-        const points = [...outline.points.slice(bestPoint), ...outline.points.slice(0, bestPoint)];
+        const { contourIndex, pointIndex } = findNearestStart(cursor, remaining);
+        const { outline, frees } = remaining.splice(contourIndex, 1)[0];
+        const points = [...outline.points.slice(pointIndex), ...outline.points.slice(0, pointIndex)];
         points.push(points[0]);
-        planned.push({ mode: "cut", points, frees });
+        strokes.push({ kind: "cut", points, frees });
         cursor = points[0];
       }
     }
   }
 
   if (sheet.signature.length > 1) {
-    planned.push({ mode: "score", points: sheet.signature, frees: null });
+    strokes.push({ kind: "score", points: sheet.signature });
   }
 
-  const start = planned[0]?.points[0] ?? park;
-  const moves: Move[] = [{ kind: "dwell", start: 0, end: HOLD_S, at: start }];
-  let time = HOLD_S;
+  const start = strokes[0]?.points[0] ?? park;
+  const moves: Move[] = [{ kind: "dwell", duration: HOLD_S }];
+  let totalDuration = HOLD_S;
   cursor = start;
 
-  for (const [index, step] of planned.entries()) {
-    const first = step.points[0];
+  for (const [index, stroke] of strokes.entries()) {
+    const entry = stroke.points[0];
     if (index > 0) {
-      const travelDur = TRAVEL_MIN_S + dist(cursor, first) / TRAVEL_PX_S;
-      moves.push({ kind: "travel", start: time, end: time + travelDur, from: cursor, to: first });
-      time += travelDur;
+      const travelDur = TRAVEL_MIN_S + dist(cursor, entry) / TRAVEL_PX_S;
+      moves.push({ kind: "travel", duration: travelDur, to: entry });
+      totalDuration += travelDur;
     }
 
-    const pierceDur = PIERCE_S[step.mode];
-    moves.push({ kind: "pierce", start: time, end: time + pierceDur, at: first });
-    time += pierceDur;
+    const pierceDur = PIERCE_S[stroke.kind];
+    moves.push({ kind: "pierce", duration: pierceDur });
+    totalDuration += pierceDur;
 
-    const timedPoints = scheduleBeamPoints(step.points, step.mode, time);
-    const end = timedPoints[timedPoints.length - 1].t;
-    moves.push({ kind: "beam", mode: step.mode, start: time, end, points: timedPoints, frees: step.frees });
-    time = end;
-    cursor = step.points[step.points.length - 1];
+    const timedPoints = schedulePoints(stroke.points, stroke.kind);
+    const burnDur = timedPoints[timedPoints.length - 1].t;
+    if (stroke.kind === "cut") {
+      moves.push({ kind: "cut", duration: burnDur, points: timedPoints, frees: stroke.frees });
+    } else {
+      moves.push({ kind: "score", duration: burnDur, points: timedPoints });
+    }
+    totalDuration += burnDur;
+    cursor = stroke.points[stroke.points.length - 1];
   }
 
-  moves.push({ kind: "dwell", start: time, end: time + SETTLE_S, at: cursor });
-  time += SETTLE_S;
-  moves.push({ kind: "travel", start: time, end: time + OUTRO_S, from: cursor, to: park });
-  return { moves, duration: time + OUTRO_S, start };
+  moves.push({ kind: "dwell", duration: SETTLE_S });
+  moves.push({ kind: "travel", duration: OUTRO_S, to: park });
+  totalDuration += SETTLE_S + OUTRO_S;
+
+  return {
+    start,
+    duration: totalDuration,
+    step: (prevTime, time, trailWindow) => evaluateMoves(moves, start, prevTime, time, trailWindow),
+  };
 }
 
-export function poseAt(path: Toolpath, time: number): HeadPose {
-  const move = path.moves.find((m) => time < m.end) ?? path.moves[path.moves.length - 1];
-  const duration = move.end - move.start || 1;
-  const progress = clamp((time - move.start) / duration, 0, 1);
+function evaluateMoves(
+  moves: readonly Move[],
+  initialPos: Point,
+  prevTime: number,
+  time: number,
+  trailWindow: number,
+): ToolpathStep {
+  const burned: { kind: BurnKind; points: Point[] }[] = [];
+  const freed: Piece[] = [];
+  const trails: GlowPoint[][] = [];
+  let pose: HeadPose | null = null;
 
-  switch (move.kind) {
-    case "dwell":
-      return { at: move.at, firing: false };
-    case "travel":
-      return { at: lerp(move.from, move.to, easeInOut(progress)), firing: false };
-    case "pierce":
-      return { at: move.at, firing: true, pierce: 1 - progress };
-    case "beam":
-      return { at: sampleAt(move.points, time).point, firing: true, pierce: 0 };
-    default: {
-      const unhandled: never = move;
-      return unhandled;
+  let elapsed = 0;
+  let pos = initialPos;
+
+  for (const move of moves) {
+    const start = elapsed;
+    const end = elapsed + move.duration;
+
+    if (!pose && time < end) {
+      const localTime = clamp(time - start, 0, move.duration);
+      const progress = move.duration > 0 ? localTime / move.duration : 1;
+      switch (move.kind) {
+        case "dwell":
+          pose = { at: pos, firing: false };
+          break;
+        case "travel":
+          pose = { at: lerp(pos, move.to, easeInOut(progress)), firing: false };
+          break;
+        case "pierce":
+          pose = { at: pos, firing: true, pierce: 1 - progress };
+          break;
+        case "cut":
+        case "score":
+          pose = { at: sampleAt(move.points, localTime).point, firing: true, pierce: 0 };
+          break;
+      }
+    }
+
+    if (move.kind === "cut" || move.kind === "score") {
+      const burnFrom = clamp(prevTime - start, 0, move.duration);
+      const burnTo = clamp(time - start, 0, move.duration);
+      if (burnTo > burnFrom) {
+        burned.push({ kind: move.kind, points: sweep(move.points, burnFrom, burnTo) });
+      }
+      if (move.kind === "cut" && move.frees && prevTime < end && end <= time) {
+        freed.push(move.frees);
+      }
+      if (time >= start && time - trailWindow <= end) {
+        const trailFrom = Math.max(0, time - start - trailWindow);
+        const trailTo = Math.min(time - start, move.duration);
+        if (trailTo > trailFrom) {
+          trails.push(
+            sweep(move.points, trailFrom, trailTo).map((p) => ({
+              x: p.x,
+              y: p.y,
+              heat: 1 - clamp((time - (start + p.t)) / trailWindow, 0, 1),
+            })),
+          );
+        }
+      }
+      pos = move.points[move.points.length - 1];
+    } else if (move.kind === "travel") {
+      pos = move.to;
+    }
+
+    elapsed = end;
+  }
+
+  return { pose: pose ?? { at: pos, firing: false }, burned, freed, trails };
+}
+
+function findNearestStart(
+  cursor: Point,
+  candidates: readonly { outline: Outline }[],
+): { contourIndex: number; pointIndex: number } {
+  let contourIndex = 0;
+  let pointIndex = 0;
+  let bestDist = Infinity;
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const { points } = candidates[ci].outline;
+    for (let i = 0; i < points.length; i += 3) {
+      const d = dist(cursor, points[i]);
+      if (d < bestDist) {
+        bestDist = d;
+        contourIndex = ci;
+        pointIndex = i;
+      }
     }
   }
+  return { contourIndex, pointIndex };
 }
 
-/** Returns the recently burned sub-paths still glowing within `[time - windowSeconds, time]`. */
-export function activeTrails(path: Toolpath, time: number, windowSeconds: number): TimedPoint[][] {
-  const trails: TimedPoint[][] = [];
-  for (const move of path.moves) {
-    if (move.kind !== "beam") continue;
-    if (time < move.start || time - windowSeconds > move.end) continue;
-    const from = Math.max(move.start, time - windowSeconds);
-    const to = Math.min(time, move.end);
-    if (to <= from) continue;
-    trails.push(sweep(move.points, from, to));
-  }
-  return trails;
-}
-
-/** Extracts the slice of a timed path covered between `[from, to]`, with interpolated ends. */
-export function sweep(points: readonly TimedPoint[], from: number, to: number): TimedPoint[] {
+/** Extracts the slice of a move-local timed path between `[from, to]`, with interpolated ends. */
+function sweep(points: readonly TimedPoint[], from: number, to: number): TimedPoint[] {
   const start = sampleAt(points, from);
   const end = sampleAt(points, to);
   const slice: TimedPoint[] = [{ ...start.point, t: from }];
-  for (let i = start.index + 1; i <= end.index; i++) {
-    slice.push(points[i]);
-  }
+  for (let i = start.index + 1; i <= end.index; i++) slice.push(points[i]);
   slice.push({ ...end.point, t: to });
   return slice;
 }
 
-/** Returns the interpolated point at `time` and the index of the sample just before it. */
+/** Binary-searches the point reached at move-local `time` and the sample index just before it. */
 function sampleAt(points: readonly TimedPoint[], time: number): { point: Point; index: number } {
-  const clamped = clamp(time, points[0].t, points[points.length - 1].t);
+  const clamped = clamp(time, 0, points[points.length - 1].t);
   let lo = 0;
   let hi = points.length - 1;
   while (hi - lo > 1) {
@@ -176,11 +236,11 @@ function sampleAt(points: readonly TimedPoint[], time: number): { point: Point; 
   };
 }
 
-/** Assigns absolute timestamps to each point, easing feed rate down into corners. */
-function scheduleBeamPoints(points: readonly Point[], mode: BeamMode, startTime: number): TimedPoint[] {
-  const closed = mode === "cut";
-  const feed = FEED_PX_S[mode];
-  const slowdown = CORNER_SLOWDOWN[mode];
+/** Assigns move-local timestamps `0..duration` to each point, easing feed rate into corners. */
+function schedulePoints(points: readonly Point[], kind: BurnKind): TimedPoint[] {
+  const closed = kind === "cut";
+  const feed = FEED_PX_S[kind];
+  const slowdown = CORNER_SLOWDOWN[kind];
   const uniqueCount = closed ? points.length - 1 : points.length;
   const wrap = (i: number) => ((i % uniqueCount) + uniqueCount) % uniqueCount;
   const at = (i: number) => (closed ? points[wrap(i)] : points[clamp(i, 0, uniqueCount - 1)]);
@@ -199,7 +259,7 @@ function scheduleBeamPoints(points: readonly Point[], mode: BeamMode, startTime:
     cornerFactors.push(1 - slowdown * smoothstep(0.2, 1.7, angle));
   }
 
-  const timed: TimedPoint[] = [{ x: points[0].x, y: points[0].y, t: startTime }];
+  const timed: TimedPoint[] = [{ x: points[0].x, y: points[0].y, t: 0 }];
   for (let i = 1; i < points.length; i++) {
     let sum = 0;
     let count = 0;
@@ -216,8 +276,7 @@ function scheduleBeamPoints(points: readonly Point[], mode: BeamMode, startTime:
         count++;
       }
     }
-    const prevTime = timed[i - 1].t;
-    const nextTime = prevTime + dist(points[i - 1], points[i]) / (feed * (sum / count));
+    const nextTime = timed[i - 1].t + dist(points[i - 1], points[i]) / (feed * (sum / count));
     timed.push({ x: points[i].x, y: points[i].y, t: nextTime });
   }
   return timed;

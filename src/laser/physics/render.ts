@@ -73,11 +73,7 @@ export function renderHomingBodies(
   const edgeAlpha = clamped < homeFlight ? 1 : (1 - clamped) / (1 - homeFlight);
 
   for (const body of bodies) {
-    const start = snapshot.get(body);
-    if (!start) {
-      paintPiece(ctx, body.shape.path, body.x, body.y, body.angle, dpr, colors, 0, edgeAlpha, edgeAlpha);
-      continue;
-    }
+    const start = snapshot.get(body) ?? body;
     const targetX = origin.x + body.home.x;
     const targetY = origin.y + body.home.y;
     const x = start.x + (targetX - start.x) * flightEase;
