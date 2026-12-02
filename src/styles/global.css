@@ -39,8 +39,14 @@ body {
 }
 
 .lede {
-  margin: 0 0 1rem;
+  margin-bottom: 1rem;
   font-size: 1.125rem;
+}
+.lede p {
+  margin: 0 0 1em;
+}
+.lede p:last-child {
+  margin-bottom: 0;
 }
 
 h2 {
