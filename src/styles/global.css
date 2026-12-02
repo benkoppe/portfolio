@@ -35,10 +35,17 @@ body {
 .col {
   max-width: var(--col);
   margin: 0 auto;
-  padding: 0 1.5rem 3rem;
+  padding: 0 1.5rem;
 }
 .col > :last-child {
   margin-bottom: 0;
+}
+
+.footer {
+  padding-top: 2.5rem;
+  padding-bottom: 3rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
 .lede {
