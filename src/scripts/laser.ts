@@ -71,13 +71,13 @@ const RESET = 0.9; // replay: letters fly back into their holes while the head r
 const SCORCH_OPACITY = 0.24; // matches .laser-scorch in LaserName.astro
 const RAIL_W = 22; // aluminium extrusion width
 const FX_BLEED = 160; // px the machine layer extends below the header (room for shadows)
-// Carriage plate, relative to the head: it extends right along the rail to carry a nameplate.
+// Carriage plate around the head; a little taller than wide to fit the maker's mark below it.
 const CARRIAGE_L = 27;
-const CARRIAGE_R = 91;
-const CARRIAGE_H = 48;
-const LABEL = "KOPPE INC.";
+const CARRIAGE_R = 27;
+const CARRIAGE_H = 56;
+const LABEL = "KOPPE INC."; // tiny engraving under the head, legible once the machine lifts
 const LIFT = 0.9; // seconds for the machine to lift off the sheet when done
-const LIFT_SCALE = 1.75; // how much bigger it looks once lifted (less on narrow screens)
+const LIFT_SCALE = 1.3; // how much bigger it looks once lifted
 const SAMPLE_PX = 1.5; // contour sampling resolution in CSS px
 const DPR_CAP = 2;
 
@@ -602,7 +602,7 @@ export function initLaser(root: HTMLElement) {
    * stay consistent while the machine is scaled.
    */
   function liftShadow(alpha: number, blur: number, ox: number, oy: number) {
-    const k = 1 + 1.8 * Math.max(0, lift);
+    const k = 1 + 0.9 * Math.max(0, lift);
     fx.shadowColor = `rgba(40,30,20,${(alpha * (1 - 0.3 * Math.min(1, lift))).toFixed(3)})`;
     fx.shadowBlur = blur * k;
     fx.shadowOffsetX = ox * k;
@@ -678,22 +678,17 @@ export function initLaser(root: HTMLElement) {
       fx.fill();
     }
 
-    // Nameplate: a machined recess line, then engraved lettering.
-    const lx = p.x + CARRIAGE_L - 3;
-    fx.fillStyle = "rgba(0,0,0,0.22)";
-    fx.fillRect(lx, cy + 5, 0.75, ch - 10);
-    fx.fillStyle = "rgba(255,255,255,0.7)";
-    fx.fillRect(lx + 0.75, cy + 5, 0.75, ch - 10);
-    const tx = (lx + cx + cw - 4) / 2;
+    // Maker's mark: tiny engraved lettering in the strip below the head.
+    const ty = p.y + (15 + ch / 2) / 2;
     fx.save();
-    fx.font = '700 7.5px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+    fx.font = '600 4.3px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
     fx.textAlign = "center";
     fx.textBaseline = "middle";
-    if ("letterSpacing" in fx) (fx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "1.1px";
-    fx.fillStyle = "rgba(255,255,255,0.75)"; // lit lower edge of the engraving
-    fx.fillText(LABEL, tx, p.y + 0.6);
-    fx.fillStyle = "rgba(40,36,32,0.82)";
-    fx.fillText(LABEL, tx, p.y);
+    if ("letterSpacing" in fx) (fx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0.35px";
+    fx.fillStyle = "rgba(255,255,255,0.7)"; // lit lower edge of the engraving
+    fx.fillText(LABEL, p.x, ty + 0.4);
+    fx.fillStyle = "rgba(40,36,32,0.75)";
+    fx.fillText(LABEL, p.x, ty);
     fx.restore();
 
     // ── Laser head: black anodised tube with a brass nozzle ──
