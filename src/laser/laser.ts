@@ -239,7 +239,6 @@ export function initLaser(root: HTMLElement): (() => void) | undefined {
   function play() {
     job = computeJob();
     clearSheet();
-    replayButton?.classList.remove("is-shown");
     if (reducedMotion) {
       renderFinished();
       return;
@@ -249,12 +248,12 @@ export function initLaser(root: HTMLElement): (() => void) | undefined {
   }
 
   function replay() {
-    if (phase.name !== "parked") return;
+    if (phase.name === "homing") return;
     if (reducedMotion) {
       play();
       return;
     }
-    replayButton?.classList.remove("is-shown");
+    cutFx.reset();
     physics.beginHoming();
     setPhase({ name: "homing", startedAt: null, from: headPose.at });
   }
