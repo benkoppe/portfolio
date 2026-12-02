@@ -43,7 +43,7 @@ const TRAVEL_MIN = 0.14;
 const PIERCE = 0.07; // dwell before each cut
 const SIG_PIERCE = 0.03;
 const HOLD = 0.35; // pause before the first pierce
-const SETTLE = 0.45; // pause after the last cut, before heading to rest
+const SETTLE = 0.2; // pause after the last cut, before heading to rest
 const OUTRO = 0.8; // the trip back to rest
 
 /**
