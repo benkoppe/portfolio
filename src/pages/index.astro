@@ -12,6 +12,14 @@ const links = {
   github: "https://github.com/benkoppe",
 } as const;
 
+interface Post {
+  title: string;
+  href: string;
+  year: number;
+}
+
+const posts: Post[] = [];
+
 // Icons from Font Awesome Free 6.7.2 (CC BY 4.0), https://fontawesome.com/license/free. The
 // LinkedIn square's corners are rounded more than the original.
 const socials = [
@@ -82,23 +90,19 @@ const socials = [
         ))}
       </ul>
 
-      <section>
-        <h2>Writing</h2>
-        <ul class="list">
-          <li>
-            <a href="#">A post title goes here</a>
-            <span>2026</span>
-          </li>
-          <li>
-            <a href="#">Another post about something interesting</a>
-            <span>2026</span>
-          </li>
-          <li>
-            <a href="#">An older post</a>
-            <span>2025</span>
-          </li>
-        </ul>
-      </section>
+      {posts.length > 0 && (
+        <section>
+          <h2>Writing</h2>
+          <ul class="list">
+            {posts.map(({ title, href, year }) => (
+              <li>
+                <a href={href}>{title}</a>
+                <span>{year}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </main>
   </body>
 </html>
