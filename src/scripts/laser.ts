@@ -69,6 +69,8 @@ const OUTRO = 0.8;
 const TRAIL = 0.16; // seconds of glowing trail behind the beam
 const RESET = 0.9; // replay: letters fly back into their holes while the head returns to the start
 const RAIL_W = 22; // aluminium extrusion width
+const RAIL_CAP = 12; // end plate length
+const RAIL_MARGIN = 24; // gap between the end plates and the page edges
 const CARRIAGE_W = 54;
 const CARRIAGE_H = 48;
 const SAMPLE_PX = 1.5; // contour sampling resolution in CSS px
@@ -517,9 +519,14 @@ export function initLaser(root: HTMLElement) {
     return brushed!;
   }
 
-  /** An aluminium extrusion from `o`, running `len` px in direction `angle`. */
+  /**
+   * An aluminium extrusion from `o`, running `len` px in direction `angle`,
+   * finished with a machined end plate (so it reads as a complete part, not cropped).
+   */
   function drawRail(o: Pt, angle: number, len: number) {
     const bh = RAIL_W;
+    const ch = RAIL_W + 8; // end plate is a little wider than the extrusion
+    len = Math.max(0, len);
     fx.save();
     fx.translate(o.x, o.y);
     fx.rotate(angle);
@@ -531,6 +538,9 @@ export function initLaser(root: HTMLElement) {
     fx.shadowOffsetY = 18;
     fx.fillStyle = "#d4d2cd";
     fx.fillRect(0, -bh / 2, len, bh);
+    fx.beginPath();
+    fx.roundRect(len, -ch / 2, RAIL_CAP, ch, 2);
+    fx.fill();
     fx.restore();
     const bg = fx.createLinearGradient(0, -bh / 2, 0, bh / 2);
     bg.addColorStop(0, "#f6f5f2");
@@ -552,6 +562,42 @@ export function initLaser(root: HTMLElement) {
     fx.fillRect(0, -bh / 2, len, 0.75);
     fx.fillStyle = "rgba(0,0,0,0.25)";
     fx.fillRect(0, bh / 2 - 0.75, len, 0.75);
+
+    // ── End plate ──
+    const x0 = len;
+    const pg = fx.createLinearGradient(x0, -ch / 2, x0 + RAIL_CAP, ch / 2);
+    pg.addColorStop(0, "#f1f0ec");
+    pg.addColorStop(1, "#c2c0bb");
+    fx.fillStyle = pg;
+    fx.beginPath();
+    fx.roundRect(x0, -ch / 2, RAIL_CAP, ch, 2);
+    fx.fill();
+    fx.fillStyle = brushedPattern();
+    fx.fill();
+    fx.lineWidth = 0.75;
+    fx.strokeStyle = "rgba(0,0,0,0.30)";
+    fx.beginPath();
+    fx.roundRect(x0 + 0.375, -ch / 2 + 0.375, RAIL_CAP - 0.75, ch - 0.75, 2);
+    fx.stroke();
+    // seam where the plate meets the extrusion
+    fx.fillStyle = "rgba(0,0,0,0.22)";
+    fx.fillRect(x0, -bh / 2, 0.75, bh);
+    // two cap screws
+    for (const sy of [-ch / 2 + 5.5, ch / 2 - 5.5]) {
+      const sx = x0 + RAIL_CAP / 2;
+      const sg = fx.createRadialGradient(sx - 0.7, sy - 0.7, 0, sx, sy, 2.2);
+      sg.addColorStop(0, "#ffffff");
+      sg.addColorStop(0.6, "#b9b7b2");
+      sg.addColorStop(1, "#7e7c77");
+      fx.fillStyle = sg;
+      fx.beginPath();
+      fx.arc(sx, sy, 2.1, 0, Math.PI * 2);
+      fx.fill();
+      fx.fillStyle = "rgba(0,0,0,0.55)";
+      fx.beginPath();
+      fx.arc(sx, sy, 0.8, 0, Math.PI * 2);
+      fx.fill();
+    }
     fx.restore();
   }
 
@@ -562,12 +608,13 @@ export function initLaser(root: HTMLElement) {
     if (!done) return physics.setObstacles([]);
     const rb = root.getBoundingClientRect();
     const p = { x: headPos.x + rb.left, y: headPos.y + rb.top };
-    const rail = RAIL_W / 2;
+    const rail = RAIL_W / 2 + 4; // include the slightly wider end plates
     physics.setObstacles([
       { x0: p.x - CARRIAGE_W / 2, y0: p.y - CARRIAGE_H / 2, x1: p.x + CARRIAGE_W / 2, y1: p.y + CARRIAGE_H / 2 },
-      // vertical rail, up to the top of the page; letters can be thrown over it
-      { x0: p.x - rail, y0: rb.top, x1: p.x + rail, y1: p.y },
-      { x0: p.x, y0: p.y - rail, x1: rb.right + 60, y1: p.y + rail }, // horizontal rail, out to the right
+      // vertical rail, up to its end plate near the top of the page
+      { x0: p.x - rail, y0: rb.top + RAIL_MARGIN, x1: p.x + rail, y1: p.y },
+      // horizontal rail, out to its end plate near the right edge
+      { x0: p.x, y0: p.y - rail, x1: rb.left + W - RAIL_MARGIN, y1: p.y + rail },
     ]);
   }
 
@@ -576,8 +623,9 @@ export function initLaser(root: HTMLElement) {
     syncObstacles();
     // Light comes from the top-left, so everything casts down-right.
     // ── Two aluminium extrusions meeting at the carriage: one up, one right ──
-    drawRail(p, -Math.PI / 2, p.y + 60); // vertical arm, up and off the top
-    drawRail(p, 0, W - p.x + 60); // horizontal arm, out to the right
+    // The arms stop short of the page edges with end plates, rather than being cropped.
+    drawRail(p, -Math.PI / 2, p.y - RAIL_MARGIN - RAIL_CAP); // vertical arm, up
+    drawRail(p, 0, W - RAIL_MARGIN - RAIL_CAP - p.x); // horizontal arm, right
 
     // ── Carriage plate riding on the gantry ──
     const cw = CARRIAGE_W, ch = CARRIAGE_H;
