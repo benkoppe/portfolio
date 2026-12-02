@@ -11,6 +11,7 @@
     "astro": "^7.4.13"
   },
   "devDependencies": {
-    "opentype.js": "^2.0.0"
+    "opentype.js": "^2.0.0",
+    "prettier": "3.10.1"
   }
 }
