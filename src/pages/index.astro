@@ -135,7 +135,14 @@ const socials = [
           {projects.map(({ title, description, href, icon, iconMask = "none" }) => (
             <li>
               <a class="project" href={href}>
-                <Image class="project-icon" data-mask={iconMask} src={icon} alt="" width={88} />
+                <Image
+                  class="project-icon"
+                  data-mask={iconMask}
+                  src={icon}
+                  alt=""
+                  width={44}
+                  densities={[1, 2, 3]}
+                />
                 <span class="project-text">
                   <span class="project-title">{title}</span>
                   <span class="project-description">{description}</span>
