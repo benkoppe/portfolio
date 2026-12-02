@@ -88,7 +88,6 @@ a:hover {
 
 .socials {
   display: flex;
-  justify-content: flex-end;
   gap: 0.75rem;
   list-style: none;
   margin: 0 0 2.5rem;
@@ -96,12 +95,12 @@ a:hover {
 }
 .socials a {
   display: block;
-  color: color-mix(in srgb, var(--ink) 45%, transparent);
-  transition: color 0.15s;
+  color: var(--ink);
+  transition: opacity 0.15s;
 }
 .socials a:hover,
 .socials a:focus-visible {
-  color: var(--ink);
+  opacity: 0.65;
 }
 .socials svg {
   display: block;
