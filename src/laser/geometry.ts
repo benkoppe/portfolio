@@ -1,13 +1,13 @@
-export interface Pt {
+export interface Point {
   x: number;
   y: number;
 }
 
 export interface Rect {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 export const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -19,31 +19,21 @@ export const smoothstep = (edge0: number, edge1: number, x: number) => {
 
 export const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
-export const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
+export const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export const lerp = (a: Pt, b: Pt, t: number): Pt => ({
+export const lerp = (a: Point, b: Point, t: number): Point => ({
   x: a.x + (b.x - a.x) * t,
   y: a.y + (b.y - a.y) * t,
 });
 
-export const dot = (a: Pt, b: Pt) => a.x * b.x + a.y * b.y;
-
-export const cross = (a: Pt, b: Pt) => a.x * b.y - a.y * b.x;
-
 /** Rotates a vector by an angle given as `(cos, sin)`. */
-export const rotate = (p: Pt, cos: number, sin: number): Pt => ({
+export const rotate = (p: Point, cos: number, sin: number): Point => ({
   x: cos * p.x - sin * p.y,
   y: sin * p.x + cos * p.y,
 });
 
-/** Transforms a point from a frame at `origin` rotated by `(cos, sin)` into world coordinates. */
-export const toWorld = (origin: Pt, cos: number, sin: number, local: Pt): Pt => ({
-  x: origin.x + cos * local.x - sin * local.y,
-  y: origin.y + sin * local.x + cos * local.y,
-});
-
 /** Transforms a world point into a frame at `origin` rotated by `(cos, sin)`. */
-export const toLocal = (origin: Pt, cos: number, sin: number, world: Pt): Pt => {
+export const toLocal = (origin: Point, cos: number, sin: number, world: Point): Point => {
   const dx = world.x - origin.x;
   const dy = world.y - origin.y;
   return {
@@ -60,21 +50,21 @@ export function shortestAngleDelta(from: number, to: number): number {
   return delta;
 }
 
-export function boundsOf(pts: readonly Pt[]): Rect {
-  let x0 = Infinity;
-  let y0 = Infinity;
-  let x1 = -Infinity;
-  let y1 = -Infinity;
-  for (const p of pts) {
-    if (p.x < x0) x0 = p.x;
-    if (p.y < y0) y0 = p.y;
-    if (p.x > x1) x1 = p.x;
-    if (p.y > y1) y1 = p.y;
+export function boundsOf(points: readonly Point[]): Rect {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const p of points) {
+    if (p.x < left) left = p.x;
+    if (p.y < top) top = p.y;
+    if (p.x > right) right = p.x;
+    if (p.y > bottom) bottom = p.y;
   }
-  return { x0, y0, x1, y1 };
+  return { left, top, right, bottom };
 }
 
-export function pointInPolygon(point: Pt, polygon: readonly Pt[]): boolean {
+export function pointInPolygon(point: Point, polygon: readonly Point[]): boolean {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const a = polygon[i];

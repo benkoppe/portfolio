@@ -1,9 +1,9 @@
 import type { LaserData } from "./data";
-import { boundsOf, dist, pointInPolygon, type Pt, type Rect } from "./geometry";
+import { boundsOf, dist, pointInPolygon, type Point, type Rect } from "./geometry";
 
 /** A closed contour, sampled evenly in header px. The first point is not repeated at the end. */
 export interface Outline {
-  pts: Pt[];
+  points: Point[];
   path: Path2D;
 }
 
@@ -24,16 +24,10 @@ export interface Sheet {
   glyphs: Glyph[];
   outlines: Outline[];
   pieces: Piece[];
-  signature: Pt[];
+  signature: Point[];
 }
 
 const SAMPLE_SPACING_PX = 1.5;
-
-interface ClassifiedContour {
-  glyphIndex: number;
-  outline: Outline;
-  depth: number;
-}
 
 /** Lays out the font contours and signature in header-local CSS px. */
 export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sheet {
@@ -45,18 +39,18 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
 
   const contours = withSvgPathSampler((samplePath) =>
     data.glyphs.flatMap((glyphContours, glyphIndex) =>
-      glyphContours.map((d): ClassifiedContour => {
+      glyphContours.map((d) => {
         samplePath.setAttribute("d", d);
         const totalLength = samplePath.getTotalLength();
         const sampleCount = Math.max(8, Math.ceil(totalLength / fontStep));
-        const pts: Pt[] = [];
+        const points: Point[] = [];
         for (let i = 0; i < sampleCount; i++) {
           const p = samplePath.getPointAtLength((i / sampleCount) * totalLength);
-          pts.push({ x: p.x * scale + originX, y: p.y * scale + originY });
+          points.push({ x: p.x * scale + originX, y: p.y * scale + originY });
         }
         const path = new Path2D();
         path.addPath(new Path2D(d), matrix);
-        return { glyphIndex, outline: { pts, path }, depth: 0 };
+        return { glyphIndex, outline: { points, path }, depth: 0 };
       }),
     ),
   );
@@ -66,7 +60,7 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
     let depth = 0;
     for (const other of contours) {
       if (other === contour || other.glyphIndex !== contour.glyphIndex) continue;
-      if (pointInPolygon(contour.outline.pts[0], other.outline.pts)) depth++;
+      if (pointInPolygon(contour.outline.points[0], other.outline.points)) depth++;
     }
     contour.depth = depth;
   }
@@ -82,7 +76,7 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
         for (const candidate of own) {
           if (
             candidate.depth === body.depth + 1 &&
-            pointInPolygon(candidate.outline.pts[0], body.outline.pts)
+            pointInPolygon(candidate.outline.points[0], body.outline.points)
           ) {
             path.addPath(candidate.outline.path);
           }
@@ -90,13 +84,13 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
         return {
           outline: body.outline,
           path,
-          bbox: boundsOf(body.outline.pts),
+          bbox: boundsOf(body.outline.points),
         };
       });
     return { holes, pieces };
   });
 
-  const rawSignature: Pt[] = [];
+  const rawSignature: Point[] = [];
   for (let i = 0; i + 1 < data.sig.length; i += 2) {
     rawSignature.push({ x: data.sig[i] * scale + originX, y: data.sig[i + 1] * scale + originY });
   }
@@ -109,8 +103,8 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
   };
 }
 
-function resamplePolyline(raw: readonly Pt[], spacing: number): Pt[] {
-  const out: Pt[] = [raw[0]];
+function resamplePolyline(raw: readonly Point[], spacing: number): Point[] {
+  const out: Point[] = [raw[0]];
   let carry = 0;
   for (let i = 1; i < raw.length; i++) {
     const start = raw[i - 1];

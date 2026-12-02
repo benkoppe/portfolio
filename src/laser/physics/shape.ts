@@ -1,5 +1,22 @@
-import { clamp, type Pt } from "../geometry";
-import type { Cutout, Shape } from "./types";
+import { clamp, type Point, type Rect } from "../geometry";
+
+/** A piece of the sheet, relative to the origin it is added with. */
+export interface Cutout {
+  path: Path2D;
+  bbox: Rect;
+}
+
+/** Immutable collision and mass geometry for a body, centered on its center of mass. */
+export interface Shape {
+  readonly path: Path2D;
+  readonly radius: number;
+  readonly circles: readonly Point[];
+  readonly hash: ReadonlyMap<number, readonly number[]>;
+  readonly cell: number;
+  readonly bound: number;
+  readonly invMass: number;
+  readonly invInertia: number;
+}
 
 const CIRCLE_RADIUS_FACTOR = 0.62;
 const HASH_OFFSET = 2048;
@@ -34,12 +51,12 @@ export function buildShape(
   { path, bbox }: Cutout,
   step: number,
   hitCtx: CanvasRenderingContext2D,
-): { shape: Shape; centroid: Pt } | null {
+): { shape: Shape; centroid: Point } | null {
   const isInside = (x: number, y: number) => hitCtx.isPointInPath(path, x, y, "evenodd");
   const samples: { x: number; y: number; onBoundary: boolean }[] = [];
 
-  for (let y = bbox.y0 + step / 2; y < bbox.y1; y += step) {
-    for (let x = bbox.x0 + step / 2; x < bbox.x1; x += step) {
+  for (let y = bbox.top + step / 2; y < bbox.bottom; y += step) {
+    for (let x = bbox.left + step / 2; x < bbox.right; x += step) {
       if (!isInside(x, y)) continue;
       const onBoundary = BOUNDARY_RING.some(([dx, dy]) => !isInside(x + dx * step, y + dy * step));
       samples.push({ x, y, onBoundary });
@@ -67,7 +84,7 @@ export function buildShape(
   }
 
   const radius = step * CIRCLE_RADIUS_FACTOR;
-  const circles: Pt[] = [];
+  const circles: Point[] = [];
   for (const sample of samples) {
     if (sample.onBoundary) circles.push({ x: sample.x - cx, y: sample.y - cy });
   }

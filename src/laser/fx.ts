@@ -1,6 +1,6 @@
 import { setShadow } from "./canvas";
 import { clamp } from "./geometry";
-import type { ActiveTrail, Pose } from "./toolpath";
+import type { HeadPose, TimedPoint } from "./toolpath";
 
 interface Particle {
   x: number;
@@ -37,23 +37,11 @@ function heatColor(heat: number, alpha: number): string {
   return `rgba(255,${green},${blue},${alpha})`;
 }
 
-export interface CutFx {
-  reset(): void;
-  render(
-    ctx: CanvasRenderingContext2D,
-    dpr: number,
-    pose: Pose,
-    trails: readonly ActiveTrail[],
-    time: number,
-    dt: number,
-  ): void;
-}
-
-export function createCutFx(): CutFx {
+export function createCutFx() {
   let sparks: Particle[] = [];
   let smoke: SmokePuff[] = [];
 
-  function emitParticles(pose: Pose, time: number, dt: number) {
+  function emitParticles(pose: HeadPose, time: number, dt: number) {
     if (!pose.firing) return;
     const { at, pierce } = pose;
     const expectedSparks = (pierce > 0 ? SPARK_RATE_PIERCE : SPARK_RATE_CUT) * dt;
@@ -100,20 +88,20 @@ export function createCutFx(): CutFx {
   function paintTrails(
     ctx: CanvasRenderingContext2D,
     dpr: number,
-    trails: readonly ActiveTrail[],
+    trails: readonly (readonly TimedPoint[])[],
     time: number,
   ) {
-    for (const { stroke, moveStartTime } of trails) {
+    for (const points of trails) {
       ctx.save();
       ctx.lineCap = "round";
       setShadow(ctx, dpr, "rgba(255,120,30,0.9)", 8);
-      for (let i = 1; i < stroke.pts.length; i++) {
-        const heat = 1 - clamp((time - (moveStartTime + stroke.times[i])) / TRAIL_GLOW_S, 0, 1);
+      for (let i = 1; i < points.length; i++) {
+        const heat = 1 - clamp((time - points[i].t) / TRAIL_GLOW_S, 0, 1);
         ctx.strokeStyle = heatColor(heat, heat * 0.95);
         ctx.lineWidth = 0.8 + 1.6 * heat;
         ctx.beginPath();
-        ctx.moveTo(stroke.pts[i - 1].x, stroke.pts[i - 1].y);
-        ctx.lineTo(stroke.pts[i].x, stroke.pts[i].y);
+        ctx.moveTo(points[i - 1].x, points[i - 1].y);
+        ctx.lineTo(points[i].x, points[i].y);
         ctx.stroke();
       }
       ctx.restore();
@@ -150,7 +138,7 @@ export function createCutFx(): CutFx {
     ctx.restore();
   }
 
-  function paintFlare(ctx: CanvasRenderingContext2D, pose: Pose) {
+  function paintFlare(ctx: CanvasRenderingContext2D, pose: HeadPose) {
     if (!pose.firing) return;
     const { at, pierce } = pose;
     const radius = (28 + 16 * pierce) * (0.9 + Math.random() * 0.2);
@@ -170,7 +158,14 @@ export function createCutFx(): CutFx {
       sparks = [];
       smoke = [];
     },
-    render(ctx, dpr, pose, trails, time, dt) {
+    render(
+      ctx: CanvasRenderingContext2D,
+      dpr: number,
+      pose: HeadPose,
+      trails: readonly (readonly TimedPoint[])[],
+      time: number,
+      dt: number,
+    ) {
       paintTrails(ctx, dpr, trails, time);
       emitParticles(pose, time, dt);
       advanceParticles(time, dt);

@@ -3,16 +3,55 @@
  * circles just inside its outline, solved with adaptive substeps, sequential impulses, and sleeping.
  */
 import { context2d } from "../canvas";
-import { clamp, lerp, rotate, toLocal, type Pt, type Rect } from "../geometry";
+import { clamp, lerp, rotate, toLocal, type Point, type Rect } from "../geometry";
 import {
   collectObstacleContacts,
   collectPairContacts,
   collectWallContacts,
   nearRect,
   solveContact,
+  type Contact,
 } from "./contacts";
-import { buildShape } from "./shape";
-import type { Body, BodyPose, Contact, Cutout, DragState, HomingSnapshot, MotionSample } from "./types";
+import { buildShape, type Cutout, type Shape } from "./shape";
+
+export interface BodyPose {
+  x: number;
+  y: number;
+  angle: number;
+}
+
+export interface Body extends BodyPose {
+  readonly shape: Shape;
+  /** Center of mass relative to the origin passed to `add()`. */
+  readonly home: Point;
+  vx: number;
+  vy: number;
+  spin: number;
+  asleep: boolean;
+  stillTime: number;
+  /** Passes through obstacles until clear of them, since pieces spawn under the head. */
+  ghost: boolean;
+}
+
+interface MotionSample {
+  /** World position of the grabbed pin point on the body (free of pendulum wobble). */
+  pinX: number;
+  pinY: number;
+  angle: number;
+  t: number;
+}
+
+interface DragState {
+  readonly body: Body;
+  /** Grabbed point in the body's local frame. */
+  readonly anchor: Point;
+  readonly pointerId: number;
+  /** Cursor position at the start of the current frame. */
+  from: Point;
+  target: Point;
+  elapsed: number;
+  trail: MotionSample[];
+}
 
 const GRAVITY = 2600;
 const MIN_SUBSTEPS = 3;
@@ -53,7 +92,7 @@ function maxPointSpeed(body: Body): number {
   return Math.hypot(body.vx, body.vy) + Math.abs(body.spin) * body.shape.bound;
 }
 
-function pinWorld(body: Body, anchor: Pt): Pt {
+function pinWorld(body: Body, anchor: Point): Point {
   const offset = rotate(anchor, Math.cos(body.angle), Math.sin(body.angle));
   return { x: body.x + offset.x, y: body.y + offset.y };
 }
@@ -119,7 +158,7 @@ export class PhysicsWorld {
     }
   }
 
-  add(cutout: Cutout, origin: Pt, step: number): boolean {
+  add(cutout: Cutout, origin: Point, step: number): boolean {
     const built = buildShape(cutout, step, this.hitCtx);
     if (!built) return false;
     const { shape, centroid } = built;
@@ -155,8 +194,8 @@ export class PhysicsWorld {
     return wokeAny;
   }
 
-  pick(x: number, y: number): { body: Body; anchor: Pt } | null {
-    const point: Pt = { x, y };
+  pick(x: number, y: number): { body: Body; anchor: Point } | null {
+    const point: Point = { x, y };
     for (let i = this.bodies.length - 1; i >= 0; i--) {
       const body = this.bodies[i];
       const dx = x - body.x;
@@ -178,7 +217,7 @@ export class PhysicsWorld {
     return null;
   }
 
-  startDrag(body: Body, anchor: Pt, pointerId: number, at: Pt) {
+  startDrag(body: Body, anchor: Point, pointerId: number, at: Point) {
     const pin = pinWorld(body, anchor);
     this.drag = {
       body,
@@ -193,7 +232,7 @@ export class PhysicsWorld {
     if (index >= 0) this.bodies.push(...this.bodies.splice(index, 1));
   }
 
-  moveDrag(pointerId: number, at: Pt): boolean {
+  moveDrag(pointerId: number, at: Point): boolean {
     if (!this.drag || this.drag.pointerId !== pointerId) return false;
     this.drag.target = { ...at };
     return true;
@@ -226,7 +265,7 @@ export class PhysicsWorld {
     this.drag = null;
   }
 
-  snapshotPoses(): HomingSnapshot {
+  snapshotPoses(): Map<Body, BodyPose> {
     const map = new Map<Body, BodyPose>();
     for (const body of this.bodies) {
       map.set(body, { x: body.x, y: body.y, angle: body.angle });
@@ -285,7 +324,7 @@ export class PhysicsWorld {
    * Holds the dragged letter by a pin at the grabbed point, moving it toward `target` by the end
    * of the substep. Capped like any other substep so blocked letters push rather than tunnel.
    */
-  private applyPinConstraint(dt: number, target: Pt | null) {
+  private applyPinConstraint(dt: number, target: Point | null) {
     if (!this.drag || !target) return;
     const body = this.drag.body;
     wake(body);
@@ -323,7 +362,7 @@ export class PhysicsWorld {
     body.spin += invInertia * (offset.x * impulseY - offset.y * impulseX);
   }
 
-  private stepSubstep(dt: number, dragTarget: Pt | null) {
+  private stepSubstep(dt: number, dragTarget: Point | null) {
     for (const body of this.bodies) {
       if (body.asleep) continue;
       body.vy += GRAVITY * dt;

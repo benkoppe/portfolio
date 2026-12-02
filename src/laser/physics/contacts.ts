@@ -1,6 +1,27 @@
-import { clamp, type Rect } from "../geometry";
+import { clamp, type Point, type Rect } from "../geometry";
 import { spatialKey } from "./shape";
-import type { Body, BodySide, Contact, ContactSide } from "./types";
+import type { Body } from "./world";
+
+interface ContactBody {
+  readonly body: Body;
+  /** Vector from the body's center of mass to the contact point. */
+  readonly offset: Point;
+  readonly invMass: number;
+  readonly invInertia: number;
+}
+
+export interface Contact {
+  readonly a: ContactBody;
+  /** `null` when colliding with static geometry (viewport walls or obstacles). */
+  readonly b: ContactBody | null;
+  /** Unit normal pointing from `b` toward `a`. */
+  readonly normal: Point;
+  readonly normalMass: number;
+  readonly tangentMass: number;
+  readonly bias: number;
+  normalImpulse: number;
+  tangentImpulse: number;
+}
 
 const SLOP = 0.4;
 const BAUMGARTE_BETA = 0.22;
@@ -16,14 +37,7 @@ const FACE_NORMALS: readonly [number, number][] = [
   [0, 1],
 ];
 
-const STATIC_SIDE: ContactSide = {
-  body: null,
-  offset: { x: 0, y: 0 },
-  invMass: 0,
-  invInertia: 0,
-};
-
-function makeBodySide(body: Body, contactX: number, contactY: number): BodySide {
+function makeContactBody(body: Body, contactX: number, contactY: number): ContactBody {
   return {
     body,
     offset: { x: contactX - body.x, y: contactY - body.y },
@@ -43,32 +57,32 @@ function pushContact(
   penetration: number,
   dt: number,
 ) {
-  const sideA = makeBodySide(a, contactX, contactY);
-  const sideB = b ? makeBodySide(b, contactX, contactY) : STATIC_SIDE;
+  const sideA = makeContactBody(a, contactX, contactY);
+  const sideB = b ? makeContactBody(b, contactX, contactY) : null;
 
   const rCrossNA = sideA.offset.x * ny - sideA.offset.y * nx;
-  const rCrossNB = sideB.offset.x * ny - sideB.offset.y * nx;
+  const rCrossNB = sideB ? sideB.offset.x * ny - sideB.offset.y * nx : 0;
   const effNormalInvMass =
     sideA.invMass +
-    sideB.invMass +
+    (sideB?.invMass ?? 0) +
     sideA.invInertia * rCrossNA * rCrossNA +
-    sideB.invInertia * rCrossNB * rCrossNB;
+    (sideB ? sideB.invInertia * rCrossNB * rCrossNB : 0);
   if (effNormalInvMass <= 0) return;
 
   const tx = -ny;
   const ty = nx;
   const rCrossTA = sideA.offset.x * ty - sideA.offset.y * tx;
-  const rCrossTB = sideB.offset.x * ty - sideB.offset.y * tx;
+  const rCrossTB = sideB ? sideB.offset.x * ty - sideB.offset.y * tx : 0;
   const effTangentInvMass =
     sideA.invMass +
-    sideB.invMass +
+    (sideB?.invMass ?? 0) +
     sideA.invInertia * rCrossTA * rCrossTA +
-    sideB.invInertia * rCrossTB * rCrossTB;
+    (sideB ? sideB.invInertia * rCrossTB * rCrossTB : 0);
 
   const vax = sideA.body.vx - sideA.body.spin * sideA.offset.y;
   const vay = sideA.body.vy + sideA.body.spin * sideA.offset.x;
-  const vbx = sideB.body ? sideB.body.vx - sideB.body.spin * sideB.offset.y : 0;
-  const vby = sideB.body ? sideB.body.vy + sideB.body.spin * sideB.offset.x : 0;
+  const vbx = sideB ? sideB.body.vx - sideB.body.spin * sideB.offset.y : 0;
+  const vby = sideB ? sideB.body.vy + sideB.body.spin * sideB.offset.x : 0;
   const normalVel = (vax - vbx) * nx + (vay - vby) * ny;
 
   const baumgarte = Math.min(MAX_BIAS, (Math.max(0, penetration - SLOP) * BAUMGARTE_BETA) / dt);
@@ -89,10 +103,10 @@ function pushContact(
 export function nearRect(body: Body, rect: Rect): boolean {
   const { bound } = body.shape;
   return (
-    body.x + bound > rect.x0 &&
-    body.x - bound < rect.x1 &&
-    body.y + bound > rect.y0 &&
-    body.y - bound < rect.y1
+    body.x + bound > rect.left &&
+    body.x - bound < rect.right &&
+    body.y + bound > rect.top &&
+    body.y - bound < rect.bottom
   );
 }
 
@@ -129,15 +143,15 @@ export function collectObstacleContacts(body: Body, obstacles: readonly Rect[], 
     const wy = body.y + sin * circle.x + cos * circle.y;
     for (const rect of nearby) {
       if (
-        wx + radius <= rect.x0 ||
-        wx - radius >= rect.x1 ||
-        wy + radius <= rect.y0 ||
-        wy - radius >= rect.y1
+        wx + radius <= rect.left ||
+        wx - radius >= rect.right ||
+        wy + radius <= rect.top ||
+        wy - radius >= rect.bottom
       ) {
         continue;
       }
-      const closestX = clamp(wx, rect.x0, rect.x1);
-      const closestY = clamp(wy, rect.y0, rect.y1);
+      const closestX = clamp(wx, rect.left, rect.right);
+      const closestY = clamp(wy, rect.top, rect.bottom);
       const dx = wx - closestX;
       const dy = wy - closestY;
       const distSq = dx * dx + dy * dy;
@@ -152,7 +166,7 @@ export function collectObstacleContacts(body: Body, obstacles: readonly Rect[], 
         ny = dy / d;
         penetration = radius - d;
       } else {
-        const distances = [wx - rect.x0, rect.x1 - wx, wy - rect.y0, rect.y1 - wy];
+        const distances = [wx - rect.left, rect.right - wx, wy - rect.top, rect.bottom - wy];
         let minFace = 0;
         for (let i = 1; i < 4; i++) {
           if (distances[i] < distances[minFace]) minFace = i;
@@ -237,13 +251,13 @@ export function collectPairContacts(
 export function solveContact(contact: Contact) {
   const { a, b, normal } = contact;
   const bodyA = a.body;
-  const bodyB = b.body;
+  const bodyB = b?.body ?? null;
   const nx = normal.x;
   const ny = normal.y;
 
   // Normal impulse.
-  let relVx = bodyA.vx - bodyA.spin * a.offset.y - (bodyB ? bodyB.vx - bodyB.spin * b.offset.y : 0);
-  let relVy = bodyA.vy + bodyA.spin * a.offset.x - (bodyB ? bodyB.vy + bodyB.spin * b.offset.x : 0);
+  let relVx = bodyA.vx - bodyA.spin * a.offset.y - (b ? b.body.vx - b.body.spin * b.offset.y : 0);
+  let relVy = bodyA.vy + bodyA.spin * a.offset.x - (b ? b.body.vy + b.body.spin * b.offset.x : 0);
   const normalVel = relVx * nx + relVy * ny;
   const prevNormal = contact.normalImpulse;
   contact.normalImpulse = Math.max(0, prevNormal - (normalVel - contact.bias) * contact.normalMass);
@@ -254,15 +268,15 @@ export function solveContact(contact: Contact) {
   bodyA.vx += pnx * a.invMass;
   bodyA.vy += pny * a.invMass;
   bodyA.spin += a.invInertia * (a.offset.x * pny - a.offset.y * pnx);
-  if (bodyB) {
+  if (b && bodyB) {
     bodyB.vx -= pnx * b.invMass;
     bodyB.vy -= pny * b.invMass;
     bodyB.spin -= b.invInertia * (b.offset.x * pny - b.offset.y * pnx);
   }
 
   // Friction (tangent) impulse.
-  relVx = bodyA.vx - bodyA.spin * a.offset.y - (bodyB ? bodyB.vx - bodyB.spin * b.offset.y : 0);
-  relVy = bodyA.vy + bodyA.spin * a.offset.x - (bodyB ? bodyB.vy + bodyB.spin * b.offset.x : 0);
+  relVx = bodyA.vx - bodyA.spin * a.offset.y - (b ? b.body.vx - b.body.spin * b.offset.y : 0);
+  relVy = bodyA.vy + bodyA.spin * a.offset.x - (b ? b.body.vy + b.body.spin * b.offset.x : 0);
   const tx = -ny;
   const ty = nx;
   const tangentVel = relVx * tx + relVy * ty;
@@ -276,7 +290,7 @@ export function solveContact(contact: Contact) {
   bodyA.vx += ptx * a.invMass;
   bodyA.vy += pty * a.invMass;
   bodyA.spin += a.invInertia * (a.offset.x * pty - a.offset.y * ptx);
-  if (bodyB) {
+  if (b && bodyB) {
     bodyB.vx -= ptx * b.invMass;
     bodyB.vy -= pty * b.invMass;
     bodyB.spin -= b.invInertia * (b.offset.x * pty - b.offset.y * ptx);

@@ -1,6 +1,6 @@
 import { context2d, setShadow } from "./canvas";
-import { clamp, type Pt, type Rect } from "./geometry";
-import type { Pose } from "./toolpath";
+import { clamp, type Point, type Rect } from "./geometry";
+import type { HeadPose } from "./toolpath";
 
 const RAIL_WIDTH = 22;
 const RAIL_OVERSHOOT = 60;
@@ -10,7 +10,7 @@ const PARK_EDGE_MARGIN = 40;
 const NOZZLE_HOUSING_RADIUS = 15;
 
 /** Where the head rests beside (or on narrow screens, above) the name, in header-local px. */
-export function parkPosition(header: DOMRect, slot: DOMRect): Pt {
+export function parkPosition(header: DOMRect, slot: DOMRect): Point {
   const originX = slot.left - header.left;
   const originY = slot.top - header.top;
   const gap = clamp(slot.height * 0.55, 44, 90);
@@ -24,7 +24,7 @@ export function parkPosition(header: DOMRect, slot: DOMRect): Pt {
   };
 }
 
-export function paintMachine(ctx: CanvasRenderingContext2D, pose: Pose, pageRight: number, dpr: number) {
+export function paintMachine(ctx: CanvasRenderingContext2D, pose: HeadPose, pageRight: number, dpr: number) {
   const { at } = pose;
   paintRail(ctx, at, -Math.PI / 2, at.y + RAIL_OVERSHOOT, dpr);
   paintRail(ctx, at, 0, pageRight - at.x + RAIL_OVERSHOOT, dpr);
@@ -37,16 +37,16 @@ export function paintMachine(ctx: CanvasRenderingContext2D, pose: Pose, pageRigh
  * In viewport px. The rails run off the page up and to the right, so the whole quadrant they
  * enclose is solid and nothing can land in the corner.
  */
-export function machineFootprint(at: Pt, viewportRight: number): Rect[] {
+export function machineFootprint(at: Point, viewportRight: number): Rect[] {
   const halfRail = RAIL_WIDTH / 2;
   return [
     {
-      x0: at.x - CARRIAGE_W / 2,
-      y0: at.y - CARRIAGE_H / 2,
-      x1: at.x + CARRIAGE_W / 2,
-      y1: at.y + CARRIAGE_H / 2,
+      left: at.x - CARRIAGE_W / 2,
+      top: at.y - CARRIAGE_H / 2,
+      right: at.x + CARRIAGE_W / 2,
+      bottom: at.y + CARRIAGE_H / 2,
     },
-    { x0: at.x - halfRail, y0: -1e6, x1: viewportRight + 1e4, y1: at.y + halfRail },
+    { left: at.x - halfRail, top: -1e6, right: viewportRight + 1e4, bottom: at.y + halfRail },
   ];
 }
 
@@ -81,7 +81,7 @@ function brushedAluminium(ctx: CanvasRenderingContext2D): CanvasPattern | string
   return pattern;
 }
 
-function paintRail(ctx: CanvasRenderingContext2D, origin: Pt, angle: number, length: number, dpr: number) {
+function paintRail(ctx: CanvasRenderingContext2D, origin: Point, angle: number, length: number, dpr: number) {
   const halfWidth = RAIL_WIDTH / 2;
   ctx.save();
   ctx.translate(origin.x, origin.y);
@@ -118,7 +118,7 @@ function paintRail(ctx: CanvasRenderingContext2D, origin: Pt, angle: number, len
   ctx.restore();
 }
 
-function paintCarriage(ctx: CanvasRenderingContext2D, center: Pt, dpr: number) {
+function paintCarriage(ctx: CanvasRenderingContext2D, center: Point, dpr: number) {
   const left = center.x - CARRIAGE_W / 2;
   const top = center.y - CARRIAGE_H / 2;
 
@@ -180,7 +180,7 @@ function paintCarriage(ctx: CanvasRenderingContext2D, center: Pt, dpr: number) {
   }
 }
 
-function paintHead(ctx: CanvasRenderingContext2D, center: Pt, firing: boolean, dpr: number) {
+function paintHead(ctx: CanvasRenderingContext2D, center: Point, firing: boolean, dpr: number) {
   ctx.save();
   setShadow(ctx, dpr, "rgba(40,30,20,0.38)", 12, 10, 15);
   const housingGradient = ctx.createRadialGradient(
@@ -247,7 +247,7 @@ function paintHead(ctx: CanvasRenderingContext2D, center: Pt, firing: boolean, d
   ctx.fill();
 }
 
-function paintBloom(ctx: CanvasRenderingContext2D, center: Pt, pierce: number) {
+function paintBloom(ctx: CanvasRenderingContext2D, center: Point, pierce: number) {
   const flicker = 0.85 + Math.random() * 0.3;
   const radius = (34 + 18 * pierce) * flicker;
   ctx.save();

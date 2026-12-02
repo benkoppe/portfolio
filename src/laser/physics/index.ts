@@ -1,12 +1,35 @@
 import { cappedDpr, sizeCanvas } from "../canvas";
-import type { Pt, Rect } from "../geometry";
+import type { Point, Rect } from "../geometry";
 import { bindPointer } from "./pointer";
 import { renderBodies, renderHomingBodies } from "./render";
-import type { Cutout, HomingSnapshot, Physics, PhysicsOptions } from "./types";
-import { PhysicsWorld } from "./world";
+import type { Cutout } from "./shape";
+import { PhysicsWorld, type Body, type BodyPose } from "./world";
 
-export { bodyStepFor } from "./shape";
-export type { Cutout, Physics, PhysicsOptions, ReadonlyBody } from "./types";
+export { bodyStepFor, type Cutout } from "./shape";
+export type { Body } from "./world";
+
+export interface PhysicsOptions {
+  /** A viewport-sized canvas the caller has placed on the page. */
+  ctx: CanvasRenderingContext2D;
+  colors: { fill: string; edge: string };
+  /** Asks the caller to invoke `frame` on the next animation frame. */
+  requestFrame: () => void;
+  /** Removes every listener and cursor class added by the simulation when aborted. */
+  signal: AbortSignal;
+}
+
+export interface Physics {
+  readonly bodies: readonly Body[];
+  /** Steps and draws one animation frame. Only call after `requestFrame`. */
+  frame(now: number): void;
+  add(cutout: Cutout, origin: Point, step: number): void;
+  /** Freezes simulation and captures current poses before flying pieces back to their holes. */
+  beginHoming(): void;
+  /** Draws pieces flying home at normalized `progress` in `[0, 1]`. */
+  renderHoming(progress: number, homeFlight: number, origin: Point): void;
+  clear(): void;
+  setObstacles(rects: Rect[]): void;
+}
 
 const MAX_FRAME_DT_S = 1 / 30;
 
@@ -15,7 +38,7 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
   let dpr = 1;
   let running = false;
   let lastTimestamp = 0;
-  let homingSnapshot: HomingSnapshot | null = null;
+  let homingSnapshot: ReadonlyMap<Body, BodyPose> | null = null;
 
   function kick() {
     if (running || homingSnapshot) return;
@@ -24,7 +47,7 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     requestFrame();
   }
 
-  const pointer = bindPointer(world, {
+  const clearCursor = bindPointer(world, {
     isInteractive: () => homingSnapshot === null,
     onActivity: kick,
     signal,
@@ -63,16 +86,16 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
       return world.bodies;
     },
     frame,
-    add(cutout: Cutout, origin: Pt, step: number) {
+    add(cutout: Cutout, origin: Point, step: number) {
       if (world.add(cutout, origin, step)) kick();
     },
     beginHoming() {
       world.cancelDrag();
-      pointer.clearCursor();
+      clearCursor();
       running = false;
       homingSnapshot = world.bodies.length ? world.snapshotPoses() : null;
     },
-    renderHoming(progress: number, homeFlight: number, origin: Pt) {
+    renderHoming(progress: number, homeFlight: number, origin: Point) {
       if (!homingSnapshot) return;
       renderHomingBodies(
         ctx,
@@ -91,7 +114,7 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
       world.clear();
       homingSnapshot = null;
       running = false;
-      pointer.clearCursor();
+      clearCursor();
       ctx.clearRect(0, 0, world.width, world.height);
     },
     setObstacles(rects: Rect[]) {

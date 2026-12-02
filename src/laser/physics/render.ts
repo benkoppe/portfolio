@@ -1,6 +1,6 @@
 import { clearShadow, setShadow } from "../canvas";
-import { clamp, shortestAngleDelta, type Pt } from "../geometry";
-import type { Body, HomingSnapshot, PhysicsColors } from "./types";
+import { clamp, shortestAngleDelta, type Point } from "../geometry";
+import type { Body, BodyPose } from "./world";
 
 const HOMING_EASE_EXPONENT = 2.4;
 const CHARRED_EDGE_WIDTH = 1.4;
@@ -12,7 +12,7 @@ function paintPiece(
   y: number,
   angle: number,
   dpr: number,
-  colors: PhysicsColors,
+  colors: { fill: string; edge: string },
   restingShadow: number,
   lift: number,
   edgeAlpha: number,
@@ -45,7 +45,7 @@ export function renderBodies(
   height: number,
   dpr: number,
   bodies: readonly Body[],
-  colors: PhysicsColors,
+  colors: { fill: string; edge: string },
   draggedBody: Body | null,
 ) {
   ctx.clearRect(0, 0, width, height);
@@ -61,11 +61,11 @@ export function renderHomingBodies(
   height: number,
   dpr: number,
   bodies: readonly Body[],
-  snapshot: HomingSnapshot,
+  snapshot: ReadonlyMap<Body, BodyPose>,
   progress: number,
   homeFlight: number,
-  origin: Pt,
-  colors: PhysicsColors,
+  origin: Point,
+  colors: { fill: string; edge: string },
 ) {
   ctx.clearRect(0, 0, width, height);
   const clamped = clamp(progress, 0, 1);

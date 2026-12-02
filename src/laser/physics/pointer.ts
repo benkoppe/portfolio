@@ -9,21 +9,15 @@ function syncRootCursorClasses() {
   root.toggle("laser-grabbable", grabbableInstances.size > 0);
 }
 
-export interface PointerBindingOptions {
-  isInteractive: () => boolean;
-  onActivity: () => void;
-  signal: AbortSignal;
-}
-
-export interface PointerBinding {
-  clearCursor(): void;
-}
-
-/** Binds viewport pointer/touch dragging to `world` and manages global grab cursor classes safely. */
+/**
+ * Binds viewport pointer/touch dragging to `world` and manages global grab cursor classes safely.
+ * Returns a function that immediately clears this instance's cursor state.
+ */
 export function bindPointer(
   world: PhysicsWorld,
-  { isInteractive, onActivity, signal }: PointerBindingOptions,
-): PointerBinding {
+  options: { isInteractive: () => boolean; onActivity: () => void; signal: AbortSignal },
+): () => void {
+  const { isInteractive, onActivity, signal } = options;
   const token = Symbol("laser-pointer");
 
   const setDragging = (active: boolean) => {
@@ -92,5 +86,5 @@ export function bindPointer(
 
   signal.addEventListener("abort", clearCursor, { once: true });
 
-  return { clearCursor };
+  return clearCursor;
 }
