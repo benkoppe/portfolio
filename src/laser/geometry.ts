@@ -1,5 +1,3 @@
-/** Shared 2D vocabulary for the laser and the physics sim. */
-
 export interface Pt {
   x: number;
   y: number;
@@ -28,8 +26,8 @@ export const lerp = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t
 export function pointInPolygon(p: Pt, poly: Pt[]) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i],
-      b = poly[j];
+    const a = poly[i];
+    const b = poly[j];
     if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;

@@ -1,3 +1,4 @@
+import { context2d } from "./canvas";
 import type { LaserData } from "./data";
 import { createFx } from "./fx";
 import { clamp, easeInOut, lerp, smoothstep, type Pt } from "./geometry";
@@ -23,12 +24,6 @@ interface Job {
   height: number;
   sheet: Sheet;
   path: Toolpath;
-}
-
-function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D is unavailable");
-  return ctx;
 }
 
 function stroke(ctx: CanvasRenderingContext2D, track: Pt[], width: number, color: string) {

@@ -1,58 +1,47 @@
-/**
- * The job, as pure data: a timeline of machine moves, planned once per layout and read
- * every frame. Nothing here changes during playback.
- */
 import { clamp, dist, easeInOut, lerp, smoothstep, type Pt } from "./geometry";
 import type { Piece, Sheet } from "./sheet";
 
-/** A path the beam follows, with the time (from the move's start) each point is reached. */
+/** A path the beam follows, with the time from the move's start that each point is reached. */
 export interface Stroke {
   pts: Pt[];
   times: number[];
 }
 
-export type Move =
-  | { kind: "travel"; t0: number; dur: number; from: Pt; to: Pt }
-  | { kind: "pierce"; t0: number; dur: number; at: Pt }
-  /** A through-cut. A letter body's outline frees its piece; a counter frees nothing. */
-  | { kind: "cut"; t0: number; dur: number; stroke: Stroke; frees: Piece | null }
-  /** Line work (the signature): a finer cut that never frees anything. */
-  | { kind: "score"; t0: number; dur: number; stroke: Stroke };
+/** A cut through the sheet frees a letter body. Scoring is line work and frees nothing. */
+type Beam = { kind: "cut"; stroke: Stroke; frees: Piece | null } | { kind: "score"; stroke: Stroke };
 
-export type BeamMove = Extract<Move, { kind: "cut" | "score" }>;
+type Motion = { kind: "travel"; from: Pt; to: Pt } | { kind: "pierce"; at: Pt } | Beam;
+
+export type Move = Motion & { t0: number; dur: number };
 
 export interface Toolpath {
   moves: Move[];
   duration: number;
-  /** The first cut point, where the head waits before firing and returns to on replay. */
+  /** Where the head waits before the first cut, and returns to on replay. */
   start: Pt;
 }
 
-/** Where the head is and what the beam is doing at time `t`. */
 export interface Pose {
   at: Pt;
   beam: boolean;
-  /** 1 → 0 through a pierce dwell, else 0. */
+  /** Falls from 1 to 0 through a pierce. */
   pierce: number;
 }
 
-const FEED = 820; // px/s cutting speed on straights
-const SIG_FEED = 1500; // px/s: the signature is quick line work
-const TRAVEL_SPEED = 1700; // px/s for rapid moves between cuts
-const TRAVEL_MIN = 0.14;
-const PIERCE = 0.07; // dwell before each cut
-const SIG_PIERCE = 0.03;
-const HOLD = 0.35; // pause before the first pierce
-const SETTLE = 0.2; // pause after the last cut, before heading to rest
-const OUTRO = 0.8; // the trip back to rest
+type BeamKind = Beam["kind"];
 
-/**
- * Plan the job: each glyph's counters, then its bodies, each group nearest-first from where
- * the head is; then the signature in one stroke; then a beat, and back to rest.
- */
+const FEED_PX_S: Record<BeamKind, number> = { cut: 820, score: 1500 };
+const CORNER_SLOWDOWN: Record<BeamKind, number> = { cut: 0.72, score: 0.45 };
+const PIERCE_S: Record<BeamKind, number> = { cut: 0.07, score: 0.03 };
+const TRAVEL_PX_S = 1700;
+const TRAVEL_MIN_S = 0.14;
+const HOLD_S = 0.35;
+const SETTLE_S = 0.2;
+const OUTRO_S = 0.8;
+
+/** Each glyph's counters, then its bodies, nearest first. Then the signature, and back to rest. */
 export function planToolpath(sheet: Sheet): Toolpath {
-  const beams: ({ kind: "cut"; stroke: Stroke; frees: Piece | null } | { kind: "score"; stroke: Stroke })[] =
-    [];
+  const beams: Beam[] = [];
   let pos: Pt = { x: 0, y: 0 };
   for (const glyph of sheet.glyphs) {
     const groups = [
@@ -61,51 +50,56 @@ export function planToolpath(sheet: Sheet): Toolpath {
     ];
     for (const left of groups) {
       while (left.length) {
-        let best = 0,
-          bestI = 0,
-          bestD = Infinity;
-        left.forEach(({ outline }, ci) => {
-          for (let i = 0; i < outline.pts.length; i += 3) {
-            const d = dist(pos, outline.pts[i]);
-            if (d < bestD) ((bestD = d), (best = ci), (bestI = i));
+        let best = 0;
+        let bestI = 0;
+        let bestD = Infinity;
+        for (let ci = 0; ci < left.length; ci++) {
+          const { pts } = left[ci].outline;
+          for (let i = 0; i < pts.length; i += 3) {
+            const d = dist(pos, pts[i]);
+            if (d < bestD) {
+              bestD = d;
+              best = ci;
+              bestI = i;
+            }
           }
-        });
+        }
         const { outline, frees } = left.splice(best, 1)[0];
         const pts = [...outline.pts.slice(bestI), ...outline.pts.slice(0, bestI)];
         pts.push(pts[0]);
-        beams.push({ kind: "cut", stroke: { pts, times: cutTimes(pts, true, FEED) }, frees });
+        beams.push({ kind: "cut", stroke: { pts, times: beamTimes(pts, "cut") }, frees });
         pos = pts[0];
       }
     }
   }
   if (sheet.signature.length > 1) {
     const pts = sheet.signature;
-    beams.push({ kind: "score", stroke: { pts, times: cutTimes(pts, false, SIG_FEED, 0.45) } });
+    beams.push({ kind: "score", stroke: { pts, times: beamTimes(pts, "score") } });
   }
 
   const start = beams[0]?.stroke.pts[0] ?? sheet.park;
-  const moves: Move[] = [{ kind: "travel", t0: 0, dur: HOLD, from: start, to: start }];
-  let t = HOLD;
+  const moves: Move[] = [{ kind: "travel", t0: 0, dur: HOLD_S, from: start, to: start }];
+  let t = HOLD_S;
   pos = start;
-  beams.forEach((beam, i) => {
+  for (const [i, beam] of beams.entries()) {
     const { pts, times } = beam.stroke;
     if (i > 0) {
-      const dur = TRAVEL_MIN + dist(pos, pts[0]) / TRAVEL_SPEED;
+      const dur = TRAVEL_MIN_S + dist(pos, pts[0]) / TRAVEL_PX_S;
       moves.push({ kind: "travel", t0: t, dur, from: pos, to: pts[0] });
       t += dur;
     }
-    const pierce = beam.kind === "score" ? SIG_PIERCE : PIERCE;
+    const pierce = PIERCE_S[beam.kind];
     moves.push({ kind: "pierce", t0: t, dur: pierce, at: pts[0] });
     t += pierce;
     const dur = times[times.length - 1];
     moves.push({ ...beam, t0: t, dur });
     t += dur;
     pos = pts[pts.length - 1];
-  });
-  moves.push({ kind: "travel", t0: t, dur: SETTLE, from: pos, to: pos });
-  t += SETTLE;
-  moves.push({ kind: "travel", t0: t, dur: OUTRO, from: pos, to: sheet.park });
-  return { moves, duration: t + OUTRO, start };
+  }
+  moves.push({ kind: "travel", t0: t, dur: SETTLE_S, from: pos, to: pos });
+  t += SETTLE_S;
+  moves.push({ kind: "travel", t0: t, dur: OUTRO_S, from: pos, to: sheet.park });
+  return { moves, duration: t + OUTRO_S, start };
 }
 
 export function poseAt(path: Toolpath, t: number): Pose {
@@ -116,31 +110,36 @@ export function poseAt(path: Toolpath, t: number): Pose {
       return { at: lerp(m.from, m.to, easeInOut(lt / m.dur)), beam: false, pierce: 0 };
     case "pierce":
       return { at: m.at, beam: true, pierce: 1 - lt / m.dur };
-    default:
+    case "cut":
+    case "score":
       return { at: pointAt(m.stroke, lt).p, beam: true, pierce: 0 };
+    default: {
+      const unhandled: never = m;
+      return unhandled;
+    }
   }
 }
 
-/**
- * The track the beam covered on `stroke` between two times: the interpolated end points with
- * every sampled point in between, and the time each was reached.
- */
+/** The part of `stroke` the beam covers between two times, with interpolated ends. */
 export function sweep(stroke: Stroke, from: number, to: number): Stroke {
-  const a = pointAt(stroke, from),
-    b = pointAt(stroke, to);
-  const pts = [a.p],
-    times = [from];
-  for (let i = a.i + 1; i <= b.i; i++) (pts.push(stroke.pts[i]), times.push(stroke.times[i]));
+  const a = pointAt(stroke, from);
+  const b = pointAt(stroke, to);
+  const pts = [a.p];
+  const times = [from];
+  for (let i = a.i + 1; i <= b.i; i++) {
+    pts.push(stroke.pts[i]);
+    times.push(stroke.times[i]);
+  }
   pts.push(b.p);
   times.push(to);
   return { pts, times };
 }
 
 /** The point reached at time `t`, and the index of the sample just before it. */
-function pointAt({ pts, times }: Stroke, t: number): { p: Pt; i: number } {
-  t = clamp(t, 0, times[times.length - 1]);
-  let lo = 0,
-    hi = times.length - 1;
+function pointAt({ pts, times }: Stroke, time: number): { p: Pt; i: number } {
+  const t = clamp(time, 0, times[times.length - 1]);
+  let lo = 0;
+  let hi = times.length - 1;
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
     if (times[mid] <= t) lo = mid;
@@ -150,38 +149,37 @@ function pointAt({ pts, times }: Stroke, t: number): { p: Pt; i: number } {
   return { p: lerp(pts[lo], pts[hi], clamp((t - times[lo]) / span, 0, 1)), i: lo };
 }
 
-/**
- * Time to reach each point at `feed` px/s, slowing into corners like a real motion
- * controller. The slowdown is eased over a window so the head never jumps between speeds.
- * `closed` paths wrap around when measuring the corner angle.
- */
-function cutTimes(pts: Pt[], closed: boolean, feed: number, slowdown = 0.72) {
+/** Time to reach each point, easing the feed down into corners like a real motion controller. */
+function beamTimes(pts: Pt[], kind: BeamKind): number[] {
+  const closed = kind === "cut";
+  const feed = FEED_PX_S[kind];
+  const slowdown = CORNER_SLOWDOWN[kind];
   const n = closed ? pts.length - 1 : pts.length;
   const at = (i: number) => (closed ? pts[((i % n) + n) % n] : pts[clamp(i, 0, n - 1)]);
-  const f: number[] = [1];
+  const factor: number[] = [1];
   for (let i = 1; i < pts.length; i++) {
-    const a = at(i - 3),
-      b = at(i),
-      c = at(i + 3);
-    const v1x = b.x - a.x,
-      v1y = b.y - a.y,
-      v2x = c.x - b.x,
-      v2y = c.y - b.y;
+    const a = at(i - 3);
+    const b = at(i);
+    const c = at(i + 3);
+    const v1x = b.x - a.x;
+    const v1y = b.y - a.y;
+    const v2x = c.x - b.x;
+    const v2y = c.y - b.y;
     const ang = Math.acos(
       clamp((v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y) || 1), -1, 1),
     );
-    f.push(1 - slowdown * smoothstep(0.2, 1.7, ang));
+    factor.push(1 - slowdown * smoothstep(0.2, 1.7, ang));
   }
-  const R = 6;
+  const radius = 6;
   const times = [0];
   for (let i = 1; i < pts.length; i++) {
-    let sum = 0,
-      cnt = 0;
-    for (let j = Math.max(0, i - R); j <= Math.min(pts.length - 1, i + R); j++) {
-      sum += f[j];
-      cnt++;
+    let sum = 0;
+    let count = 0;
+    for (let j = Math.max(0, i - radius); j <= Math.min(pts.length - 1, i + radius); j++) {
+      sum += factor[j];
+      count++;
     }
-    times.push(times[i - 1] + dist(pts[i - 1], pts[i]) / (feed * (sum / cnt)));
+    times.push(times[i - 1] + dist(pts[i - 1], pts[i]) / (feed * (sum / count)));
   }
   return times;
 }

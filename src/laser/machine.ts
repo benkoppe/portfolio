@@ -1,18 +1,10 @@
-/**
- * The machine's form: two aluminium rails meeting at a carriage that carries the laser head.
- * Painting it and the space it occupies are the same knowledge, so its dimensions live here.
- * Light comes from the top-left, so every part casts its shadow down-right.
- */
+import { context2d } from "./canvas";
 import type { Pt, Rect } from "./geometry";
 
-const RAIL_W = 22; // aluminium extrusion width
+const RAIL_W = 22;
 export const CARRIAGE_W = 54;
 export const CARRIAGE_H = 48;
 
-/**
- * Paint the machine with its head at `at`. The rails run up off the page and right to
- * `pageRight` (and beyond). `beam` lights the nozzle; `pierce` (1 → 0) brightens the bloom.
- */
 export function paintMachine(
   ctx: CanvasRenderingContext2D,
   at: Pt,
@@ -28,9 +20,8 @@ export function paintMachine(
 }
 
 /**
- * The boxes the parked machine occupies, in viewport px. The rails run on forever (up and to
- * the right), so the whole quadrant they enclose is one solid region: nothing can be thrown
- * over into the corner, and anything already in there when the machine parks falls out.
+ * In viewport px. The rails run off the page up and to the right, so the whole quadrant they
+ * enclose is solid and nothing can land in the corner.
  */
 export function machineFootprint(at: Pt, viewportRight: number): Rect[] {
   const rail = RAIL_W / 2;
@@ -45,7 +36,6 @@ export function machineFootprint(at: Pt, viewportRight: number): Rect[] {
   ];
 }
 
-/** Soft contact shadow for a part (shadow offsets are in screen space, so light stays fixed). */
 function shadow(ctx: CanvasRenderingContext2D, alpha: number, blur: number, ox: number, oy: number) {
   ctx.shadowColor = `rgba(40,30,20,${alpha})`;
   ctx.shadowBlur = blur;
@@ -53,28 +43,30 @@ function shadow(ctx: CanvasRenderingContext2D, alpha: number, blur: number, ox: 
   ctx.shadowOffsetY = oy;
 }
 
-/** Brushed-aluminium texture, generated on first use. */
-let brushed: CanvasPattern | null = null;
-function brushedAluminium(ctx: CanvasRenderingContext2D) {
-  if (brushed) return brushed;
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 64;
-  const g = c.getContext("2d")!;
-  for (let y = 0; y < c.height; y++) {
+function brushTexture(): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const g = context2d(canvas);
+  for (let y = 0; y < canvas.height; y++) {
     for (let i = 0; i < 6; i++) {
-      const x = Math.random() * c.width;
+      const x = Math.random() * canvas.width;
       const len = 20 + Math.random() * 120;
       const v = Math.random() < 0.5 ? 255 : 0;
       g.fillStyle = `rgba(${v},${v},${v},${0.03 + Math.random() * 0.06})`;
       g.fillRect(x, y, len, 1);
-      g.fillRect(x - c.width, y, len, 1);
+      g.fillRect(x - canvas.width, y, len, 1);
     }
   }
-  return (brushed = ctx.createPattern(c, "repeat")!);
+  return canvas;
 }
 
-/** An aluminium extrusion from `o`, running `len` px in direction `angle`. */
+let brushed: CanvasPattern | null = null;
+function brushedAluminium(ctx: CanvasRenderingContext2D): CanvasPattern | string {
+  brushed ??= ctx.createPattern(brushTexture(), "repeat");
+  return brushed ?? "transparent";
+}
+
 function rail(ctx: CanvasRenderingContext2D, o: Pt, angle: number, len: number) {
   const bh = RAIL_W;
   ctx.save();
@@ -93,14 +85,12 @@ function rail(ctx: CanvasRenderingContext2D, o: Pt, angle: number, len: number) 
   ctx.fillRect(0, -bh / 2, len, bh);
   ctx.fillStyle = brushedAluminium(ctx);
   ctx.fillRect(0, -bh / 2, len, bh);
-  // T-slot groove along the extrusion
   ctx.fillStyle = "#a7a5a0";
   ctx.fillRect(0, -2.5, len, 5);
   ctx.fillStyle = "rgba(0,0,0,0.28)";
   ctx.fillRect(0, -2.5, len, 1);
   ctx.fillStyle = "rgba(255,255,255,0.55)";
   ctx.fillRect(0, 2.5, len, 0.75);
-  // crisp edges
   ctx.fillStyle = "rgba(255,255,255,0.9)";
   ctx.fillRect(0, -bh / 2, len, 0.75);
   ctx.fillStyle = "rgba(0,0,0,0.25)";
@@ -108,12 +98,11 @@ function rail(ctx: CanvasRenderingContext2D, o: Pt, angle: number, len: number) 
   ctx.restore();
 }
 
-/** The carriage plate riding on the rails, with four cap screws. */
 function carriage(ctx: CanvasRenderingContext2D, p: Pt) {
-  const cw = CARRIAGE_W,
-    ch = CARRIAGE_H;
-  const cx = p.x - cw / 2,
-    cy = p.y - ch / 2;
+  const cw = CARRIAGE_W;
+  const ch = CARRIAGE_H;
+  const cx = p.x - cw / 2;
+  const cy = p.y - ch / 2;
   ctx.save();
   shadow(ctx, 0.28, 14, 7, 11);
   ctx.fillStyle = "#dddbd6";
@@ -165,25 +154,23 @@ function carriage(ctx: CanvasRenderingContext2D, p: Pt) {
   }
 }
 
-/** The laser head: a black anodised tube with a brass nozzle that glows while firing. */
 function head(ctx: CanvasRenderingContext2D, p: Pt, beam: boolean) {
-  const R = 15;
+  const radius = 15;
   ctx.save();
   shadow(ctx, 0.38, 12, 10, 15);
-  const hg = ctx.createRadialGradient(p.x - 5, p.y - 6, 1, p.x, p.y, R);
+  const hg = ctx.createRadialGradient(p.x - 5, p.y - 6, 1, p.x, p.y, radius);
   hg.addColorStop(0, "#4d4c4a");
   hg.addColorStop(0.7, "#262524");
   hg.addColorStop(1, "#141413");
   ctx.fillStyle = hg;
   ctx.beginPath();
-  ctx.arc(p.x, p.y, R, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-  // rim highlight (top-left) and machined step
   ctx.lineWidth = 1;
   ctx.strokeStyle = "rgba(255,255,255,0.30)";
   ctx.beginPath();
-  ctx.arc(p.x, p.y, R - 0.7, Math.PI * 1.05, Math.PI * 1.6);
+  ctx.arc(p.x, p.y, radius - 0.7, Math.PI * 1.05, Math.PI * 1.6);
   ctx.stroke();
   ctx.strokeStyle = "rgba(0,0,0,0.65)";
   ctx.beginPath();
@@ -193,7 +180,6 @@ function head(ctx: CanvasRenderingContext2D, p: Pt, beam: boolean) {
   ctx.beginPath();
   ctx.arc(p.x, p.y, 11.4, Math.PI * 1.0, Math.PI * 1.7);
   ctx.stroke();
-  // brass nozzle
   const ng = ctx.createRadialGradient(p.x - 2.2, p.y - 2.6, 0.5, p.x, p.y, 7.5);
   ng.addColorStop(0, "#fbe8bd");
   ng.addColorStop(0.45, "#cfa25a");
@@ -215,19 +201,18 @@ function head(ctx: CanvasRenderingContext2D, p: Pt, beam: boolean) {
   ctx.fill();
 }
 
-/** Light from the beam spilling over the head. */
 function bloom(ctx: CanvasRenderingContext2D, p: Pt, pierce: number) {
   const k = 0.85 + Math.random() * 0.3;
-  const Rb = (34 + 18 * pierce) * k;
+  const radius = (34 + 18 * pierce) * k;
   ctx.save();
   ctx.globalCompositeOperation = "screen";
-  const bl = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, Rb);
+  const bl = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, radius);
   bl.addColorStop(0, `rgba(255,214,150,${0.55 + 0.3 * pierce})`);
   bl.addColorStop(0.25, "rgba(255,150,70,0.22)");
   bl.addColorStop(1, "rgba(255,120,40,0)");
   ctx.fillStyle = bl;
   ctx.beginPath();
-  ctx.arc(p.x, p.y, Rb, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }

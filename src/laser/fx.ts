@@ -1,8 +1,3 @@
-/**
- * The beam layer: the glowing trail, sparks, smoke and hot spot of a running cut, with the
- * machine painted on top. Owns its canvas and the particles; the machine's position on
- * screen is whatever this layer last painted.
- */
 import { clamp, type Pt } from "./geometry";
 import { paintMachine } from "./machine";
 import { poseAt, sweep, type Toolpath } from "./toolpath";
@@ -19,16 +14,16 @@ interface Smoke extends Spark {
   r: number;
 }
 
-const TRAIL = 0.16; // seconds of glowing trail behind the beam
+const TRAIL_S = 0.16;
 
-/** 1 = white-hot, 0 = cooled. */
+/** 1 is white-hot, 0 is cooled. */
 function heat(h: number, alpha: number) {
   return `rgba(255,${Math.round(90 + 160 * h)},${Math.round(20 + 200 * Math.pow(h, 2.2))},${alpha})`;
 }
 
 export function createFx(ctx: CanvasRenderingContext2D) {
-  let width = 0,
-    height = 0;
+  let width = 0;
+  let height = 0;
   let sparks: Spark[] = [];
   let smoke: Smoke[] = [];
   let head: Pt = { x: 0, y: 0 };
@@ -46,7 +41,6 @@ export function createFx(ctx: CanvasRenderingContext2D) {
       width = w;
       height = h;
     },
-    /** The machine alone with the beam off: waiting, travelling home, or parked. */
     idle(at: Pt) {
       ctx.clearRect(0, 0, width, height);
       machine(at, false, 0);
@@ -55,25 +49,20 @@ export function createFx(ctx: CanvasRenderingContext2D) {
       sparks = [];
       smoke = [];
     },
-    /**
-     * One frame of the job at time `t`. Draw order matters beyond layering: sparks, smoke,
-     * the hot spot and the bloom draw from Math.random in this order.
-     */
     frame(path: Toolpath, t: number, dt: number) {
       ctx.clearRect(0, 0, width, height);
       const { at, beam, pierce } = poseAt(path, t);
 
-      // The trail: the last TRAIL seconds of every stroke, cooling from white-hot.
       for (const m of path.moves) {
         if (m.kind !== "cut" && m.kind !== "score") continue;
-        if (t < m.t0 || t - TRAIL > m.t0 + m.dur) continue;
-        const track = sweep(m.stroke, Math.max(0, t - m.t0 - TRAIL), Math.min(t - m.t0, m.dur));
+        if (t < m.t0 || t - TRAIL_S > m.t0 + m.dur) continue;
+        const track = sweep(m.stroke, Math.max(0, t - m.t0 - TRAIL_S), Math.min(t - m.t0, m.dur));
         ctx.save();
         ctx.lineCap = "round";
         ctx.shadowColor = "rgba(255,120,30,0.9)";
         ctx.shadowBlur = 8;
         for (let i = 1; i < track.pts.length; i++) {
-          const h = 1 - clamp((t - (m.t0 + track.times[i])) / TRAIL, 0, 1);
+          const h = 1 - clamp((t - (m.t0 + track.times[i])) / TRAIL_S, 0, 1);
           ctx.strokeStyle = heat(h, h * 0.95);
           ctx.lineWidth = 0.8 + 1.6 * h;
           ctx.beginPath();
@@ -119,7 +108,6 @@ export function createFx(ctx: CanvasRenderingContext2D) {
         q.y += q.vy * dt;
       }
 
-      // Smoke, pushed away by the air assist.
       for (const q of smoke) {
         const a = (t - q.born) / q.life;
         const r = q.r + a * 14;
@@ -145,15 +133,15 @@ export function createFx(ctx: CanvasRenderingContext2D) {
       ctx.restore();
 
       if (beam) {
-        const R = (28 + 16 * pierce) * (0.9 + Math.random() * 0.2);
-        const g = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, R);
+        const radius = (28 + 16 * pierce) * (0.9 + Math.random() * 0.2);
+        const g = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, radius);
         g.addColorStop(0, "rgba(255,255,245,1)");
         g.addColorStop(0.12, "rgba(255,236,190,0.95)");
         g.addColorStop(0.35, "rgba(255,150,50,0.45)");
         g.addColorStop(1, "rgba(255,110,20,0)");
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(at.x, at.y, R, 0, Math.PI * 2);
+        ctx.arc(at.x, at.y, radius, 0, Math.PI * 2);
         ctx.fill();
       }
 

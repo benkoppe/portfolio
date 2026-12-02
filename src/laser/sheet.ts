@@ -1,27 +1,20 @@
-/**
- * The sheet: the artwork laid out on the page, in header px. Owns how the outlines nest
- * (which contours are letter bodies and which are their counters), the pieces that fall out,
- * the signature stroke and where the machine rests when it's done.
- */
 import type { LaserData } from "./data";
 import { clamp, dist, pointInPolygon, type Pt, type Rect } from "./geometry";
 import { CARRIAGE_H } from "./machine";
 
-/** A closed contour, sampled evenly. `pts` is open: the first point is not repeated. */
+/** A closed contour, sampled evenly. The first point is not repeated at the end. */
 export interface Outline {
   pts: Pt[];
   path: Path2D;
 }
 
-/** A letter body that falls out once its outline is cut: the outline plus its counters. */
 export interface Piece {
   outline: Outline;
-  /** Outline and counters, even-odd. */
+  /** The outline and its counters, filled even-odd. */
   path: Path2D;
   bbox: Rect;
 }
 
-/** One letter: counters are cut first so the body stays anchored until it's freed. */
 export interface Glyph {
   holes: Outline[];
   pieces: Piece[];
@@ -29,21 +22,17 @@ export interface Glyph {
 
 export interface Sheet {
   glyphs: Glyph[];
-  /** Every outline, in artwork order. */
   outlines: Outline[];
-  /** Every piece, in artwork order. */
   pieces: Piece[];
-  /** The signature as one evenly resampled open stroke (empty if there is none). */
   signature: Pt[];
-  /** Where the head rests once the job is done. */
   park: Pt;
-  /** Collision-circle spacing for the freed letters; scales with the name. */
+  /** Collision-circle spacing for the freed letters. */
   bodyStep: number;
 }
 
-const SAMPLE_PX = 1.5; // outline sampling resolution
+const SAMPLE_PX = 1.5;
 
-/** Lay the artwork out for the measured header and the name's slot within it. */
+/** In header px. */
 export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sheet {
   const s = slot.width / data.w;
   const ox = slot.left - header.left;
@@ -67,7 +56,7 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
       return { glyph, outline, depth: 0 };
     }),
   );
-  // Nesting depth within each glyph: odd = counter, even = letter body.
+  // Within a glyph, an odd nesting depth is a counter and an even one is a letter body.
   for (const c of contours) {
     c.depth = contours.filter(
       (o) => o !== c && o.glyph === c.glyph && pointInPolygon(c.outline.pts[0], o.outline.pts),
@@ -87,16 +76,15 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
             if (h.depth === body.depth + 1 && pointInPolygon(h.outline.pts[0], body.outline.pts))
               path.addPath(h.outline.path);
           }
-          const xs = body.outline.pts.map((p) => p.x),
-            ys = body.outline.pts.map((p) => p.y);
+          const xs = body.outline.pts.map((p) => p.x);
+          const ys = body.outline.pts.map((p) => p.y);
           const bbox = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
           return { outline: body.outline, path, bbox };
         }),
     };
   });
 
-  // Rest just right of the name and signature, level with the name's middle; on narrow
-  // screens there's no room, so wait above the signature instead.
+  // Narrow screens have no room beside the name, so the head waits above it.
   const gap = clamp(slot.height * 0.55, 44, 90);
   const right = ox + slot.width + gap;
   const park =
@@ -118,14 +106,13 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect): Sh
   };
 }
 
-/** Points every `spacing` px along a polyline, keeping both ends. */
 function resample(raw: Pt[], spacing: number): Pt[] {
   const out: Pt[] = [raw[0]];
   let carry = 0;
   for (let i = 1; i < raw.length; i++) {
-    const a = raw[i - 1],
-      b = raw[i],
-      len = dist(a, b);
+    const a = raw[i - 1];
+    const b = raw[i];
+    const len = dist(a, b);
     let d = spacing - carry;
     while (d <= len) {
       out.push({ x: a.x + ((b.x - a.x) * d) / len, y: a.y + ((b.y - a.y) * d) / len });
@@ -137,7 +124,6 @@ function resample(raw: Pt[], spacing: number): Pt[] {
   return out;
 }
 
-/** A hidden SVG path, used to measure and sample path data. */
 let samplerPath: SVGPathElement | null = null;
 function sampler() {
   if (samplerPath) return samplerPath;
