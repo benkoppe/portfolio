@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f3f0"/>
+      <stop offset="1" stop-color="#c6c4bf"/>
+    </linearGradient>
+    <radialGradient id="housing" cx="13" cy="12.5" r="11" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4d4c4a"/>
+      <stop offset="0.7" stop-color="#262524"/>
+      <stop offset="1" stop-color="#141413"/>
+    </radialGradient>
+    <radialGradient id="brass" cx="14.8" cy="14.6" r="5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fbe8bd"/>
+      <stop offset="0.45" stop-color="#cfa25a"/>
+      <stop offset="1" stop-color="#6f4d22"/>
+    </radialGradient>
+  </defs>
+  <rect x="1" y="2.2" width="30" height="27.6" rx="3" fill="url(#plate)" stroke="#8f8c86" stroke-width="0.8"/>
+  <g fill="#8f8c86">
+    <circle cx="4.8" cy="6" r="1.3"/><circle cx="27.2" cy="6" r="1.3"/>
+    <circle cx="4.8" cy="26" r="1.3"/><circle cx="27.2" cy="26" r="1.3"/>
+  </g>
+  <circle cx="16" cy="16" r="10" fill="url(#housing)"/>
+  <circle cx="16" cy="16" r="4.9" fill="url(#brass)"/>
+  <circle cx="16" cy="16" r="2.2" fill="#2a1d0c"/>
+</svg>
