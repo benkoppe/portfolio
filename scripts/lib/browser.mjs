@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { dev, preview } from "astro";
+import { dev } from "astro";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -18,11 +18,11 @@ export async function retry(attempt) {
 }
 
 function findBrowser() {
-  if (process.env.PIN_BROWSER) return process.env.PIN_BROWSER;
+  if (process.env.TEST_BROWSER) return process.env.TEST_BROWSER;
   const names = ["chromium", "google-chrome-stable", "google-chrome", "brave", "brave-browser"];
   const dirs = (process.env.PATH ?? "").split(delimiter);
   const found = names.find((name) => dirs.some((dir) => existsSync(join(dir, name))));
-  if (!found) throw new Error("No Chromium-family browser on PATH. Set PIN_BROWSER.");
+  if (!found) throw new Error("No Chromium-family browser on PATH. Set TEST_BROWSER.");
   return found;
 }
 
@@ -79,8 +79,9 @@ export class Page {
       returnByValue: true,
       awaitPromise: true,
     });
-    if (result.exceptionDetails)
+    if (result.exceptionDetails) {
       throw new Error(result.exceptionDetails.exception?.description ?? expression);
+    }
     return result.result.value;
   }
 
@@ -91,16 +92,15 @@ export class Page {
 }
 
 /**
- * Serves the site in-process (built output for "preview", source for "dev") and opens a headless
- * browser on a 1280x800 viewport. Runs `use(page, siteUrl)`, then shuts both down.
+ * Starts the Astro dev server and a headless browser on a 1280x800 viewport, runs `use(page, url)`,
+ * then shuts both down.
  */
-export async function withSite(mode, use) {
+export async function withSite(use) {
   const port = 4329 + Math.floor(Math.random() * 50);
   const debugPort = 9229 + Math.floor(Math.random() * 500);
   const site = `http://127.0.0.1:${port}/`;
   const profile = mkdtempSync(join(tmpdir(), "laser-"));
-  const config = { root: process.cwd(), server: { host: "127.0.0.1", port }, logLevel: "silent" };
-  const server = await (mode === "dev" ? dev(config) : preview(config));
+  const server = await dev({ root: process.cwd(), server: { host: "127.0.0.1", port }, logLevel: "silent" });
   const browser = spawn(
     findBrowser(),
     [

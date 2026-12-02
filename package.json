@@ -7,9 +7,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "check": "tsc --noEmit",
-    "pin": "astro build && node scripts/pin.mjs compare",
-    "pin:record": "astro build && node scripts/pin.mjs record",
-    "stress": "node scripts/stress.mjs"
+    "test": "node scripts/test.mjs"
   },
   "dependencies": {
     "astro": "^7.4.13"
