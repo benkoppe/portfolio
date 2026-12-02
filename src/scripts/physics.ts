@@ -116,7 +116,6 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     H = 0,
     dpr = 1;
   const bodies: Body[] = [];
-  let raf = 0;
   let running = false;
   let last = 0;
   let drag: { b: Body; ax: number; ay: number; tx: number; ty: number; id: number } | null = null;
@@ -558,8 +557,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     if (!homing && dt > 0) for (let i = 0; i < SUBSTEPS; i++) step(dt / SUBSTEPS);
     render(now);
     const homingActive = homing && now - homing.start < homing.dur;
-    if (bodies.length && (drag || homingActive || bodies.some((b) => !b.asleep)))
-      raf = requestAnimationFrame(loop);
+    if (bodies.length && (drag || homingActive || bodies.some((b) => !b.asleep))) requestAnimationFrame(loop);
     else running = false;
   }
 
@@ -567,9 +565,8 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     if (running) return;
     running = true;
     last = performance.now();
-    raf = requestAnimationFrame(loop);
+    requestAnimationFrame(loop);
   }
-  void raf;
 
   // ── Interaction ───────────────────────────────────────────────────────────
   function pick(x: number, y: number) {

@@ -38,7 +38,6 @@ interface Contour {
 
 interface Piece {
   outer: Contour;
-  holes: Contour[];
   path: Path2D;
   bbox: { x0: number; y0: number; x1: number; y1: number };
   dropAt: number;
@@ -46,7 +45,7 @@ interface Piece {
 }
 
 type Seg =
-  | { kind: "travel"; t0: number; dur: number; a: Pt; b: Pt; ease: (x: number) => number }
+  | { kind: "travel"; t0: number; dur: number; a: Pt; b: Pt }
   | { kind: "dwell"; t0: number; dur: number; p: Pt }
   | {
       kind: "cut";
@@ -82,7 +81,6 @@ const RESET = 0.9; // replay: letters fly back into their holes while the head r
 const SCORCH_OPACITY = 0.24; // matches .laser-scorch in LaserName.astro
 const RAIL_W = 22; // aluminium extrusion width
 const FX_BLEED = 160; // px the machine layer extends below the header (room for shadows)
-// Carriage plate around the head; a little taller than wide to fit the maker's mark below it.
 const CARRIAGE_W = 54;
 const CARRIAGE_H = 48;
 const SIG_FEED = 1500; // px/s: the signature is quick line work
@@ -228,7 +226,6 @@ export function initLaser(root: HTMLElement) {
           ys = outer.pts.map((p) => p.y);
         return {
           outer,
-          holes,
           path,
           bbox: { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) },
           dropAt: Infinity,
@@ -276,7 +273,6 @@ export function initLaser(root: HTMLElement) {
     let pos: Pt = { x: 0, y: 0 };
     let t = 0;
 
-    // Per-point cut timings at unit feed; scaled to CUT_TIME afterwards.
     const cuts: { seg: Extract<Seg, { kind: "cut" }>; contour: Contour | null }[] = [];
 
     const glyphCount = data.glyphs.length;
@@ -326,13 +322,13 @@ export function initLaser(root: HTMLElement) {
     // The head starts sitting on the first cut point, holds for a beat, then fires.
     startA = cuts[0]?.seg.pts[0] ?? parkA;
     pos = startA;
-    segs.push({ kind: "travel", t0: 0, dur: HOLD, a: startA, b: startA, ease: easeInOut });
+    segs.push({ kind: "travel", t0: 0, dur: HOLD, a: startA, b: startA });
     t = HOLD;
     for (const { seg, contour } of cuts) {
       const target = seg.pts[0];
       if (target !== pos) {
         const dur = TRAVEL_MIN + dist(pos, target) / TRAVEL_SPEED;
-        segs.push({ kind: "travel", t0: t, dur, a: pos, b: target, ease: easeInOut });
+        segs.push({ kind: "travel", t0: t, dur, a: pos, b: target });
         t += dur;
       }
       const pierce = seg.line ? SIG_PIERCE : PIERCE;
@@ -348,7 +344,7 @@ export function initLaser(root: HTMLElement) {
       pos = seg.pts[seg.pts.length - 1];
     }
     // Return to rest beside the name.
-    segs.push({ kind: "travel", t0: t, dur: OUTRO, a: pos, b: parkA, ease: easeInOut });
+    segs.push({ kind: "travel", t0: t, dur: OUTRO, a: pos, b: parkA });
     t += OUTRO;
     total = t;
   }
@@ -469,12 +465,12 @@ export function initLaser(root: HTMLElement) {
     fx.clearRect(0, 0, W, H + FX_BLEED);
   }
 
-  function headAt(t: number): { p: Pt; on: boolean; pierce: number; seg?: Extract<Seg, { kind: "cut" }> } {
+  function headAt(t: number): { p: Pt; on: boolean; pierce: number } {
     for (const s of segs) {
       if (t < s.t0 + s.dur || s === segs[segs.length - 1]) {
         const lt = clamp(t - s.t0, 0, s.dur);
         if (s.kind === "travel") {
-          const e = s.ease(lt / s.dur);
+          const e = easeInOut(lt / s.dur);
           return {
             p: { x: s.a.x + (s.b.x - s.a.x) * e, y: s.a.y + (s.b.y - s.a.y) * e },
             on: false,
@@ -482,7 +478,7 @@ export function initLaser(root: HTMLElement) {
           };
         }
         if (s.kind === "dwell") return { p: s.p, on: true, pierce: 1 - lt / s.dur };
-        return { p: cutPointAt(s, lt).p, on: true, pierce: 0, seg: s };
+        return { p: cutPointAt(s, lt).p, on: true, pierce: 0 };
       }
     }
     return { p: parkA, on: false, pierce: 0 };
@@ -859,7 +855,6 @@ export function initLaser(root: HTMLElement) {
     particles = [];
     fx.clearRect(0, 0, W, H + FX_BLEED);
     drawMachine(parkA, false, 0); // the machine stays, parked beside the name
-    root.classList.add("laser-done");
   }
 
   function renderFinal() {
@@ -876,8 +871,6 @@ export function initLaser(root: HTMLElement) {
     resetSurfaces();
     particles = [];
     done = false;
-    root.classList.remove("laser-done");
-    root.classList.add("laser-ready");
     if (reduced) return renderFinal();
     drawMachine(startA, false, 0); // no blank frame before the first tick
     start = performance.now();
@@ -939,5 +932,4 @@ export function initLaser(root: HTMLElement) {
   }
 
   document.querySelectorAll("[data-laser-replay]").forEach((b) => b.addEventListener("click", replay));
-  void done;
 }
