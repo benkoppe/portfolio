@@ -126,7 +126,6 @@ a:hover {
   gap: 1rem;
   margin: 0 -0.75rem;
   padding: 0 0.75rem;
-  border-radius: 0.875rem;
   text-decoration: none;
   transition: background-color 0.15s;
 }
@@ -138,6 +137,9 @@ a:hover {
   flex: none;
   width: 2.75rem;
   height: 2.75rem;
+  object-fit: contain;
+}
+.project-icon[data-mask="apple"] {
   border-radius: 22.5%;
 }
 .project-text {

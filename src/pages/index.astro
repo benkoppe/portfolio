@@ -17,11 +17,15 @@ const links = {
   github: "https://github.com/benkoppe",
 } as const;
 
+/** How a project's icon is cropped. "apple" is the rounded square of iOS and macOS app icons. */
+type IconMask = "none" | "apple";
+
 interface Project {
   title: string;
   description: string;
   href: string;
   icon: ImageMetadata;
+  iconMask?: IconMask;
 }
 
 const projects: Project[] = [
@@ -30,6 +34,7 @@ const projects: Project[] = [
     description: "Instant space switching for macOS",
     href: "https://blink.thekoppe.com",
     icon: blinkIcon,
+    iconMask: "apple",
   },
   {
     title: "nixsearch",
@@ -42,6 +47,7 @@ const projects: Project[] = [
     description: "Live dining, transit, gym, and library data for Cornell",
     href: "https://apps.apple.com/us/app/beartrak-for-cornell/id6737151761",
     icon: beartrakIcon,
+    iconMask: "apple",
   },
 ];
 
@@ -126,10 +132,10 @@ const socials = [
       <section>
         <h2>Projects</h2>
         <ul class="projects">
-          {projects.map(({ title, description, href, icon }) => (
+          {projects.map(({ title, description, href, icon, iconMask = "none" }) => (
             <li>
               <a class="project" href={href}>
-                <Image class="project-icon" src={icon} alt="" width={88} />
+                <Image class="project-icon" data-mask={iconMask} src={icon} alt="" width={88} />
                 <span class="project-text">
                   <span class="project-title">{title}</span>
                   <span class="project-description">{description}</span>
