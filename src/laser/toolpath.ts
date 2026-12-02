@@ -35,8 +35,7 @@ type Move =
   | { kind: "dwell"; duration: number }
   | { kind: "travel"; duration: number; to: Point }
   | { kind: "pierce"; duration: number }
-  | { kind: "cut"; duration: number; segments: Segment[]; frees?: Piece }
-  | { kind: "score"; duration: number; segments: Segment[] };
+  | { kind: "burn"; burn: BurnKind; duration: number; segments: Segment[]; frees?: Piece };
 
 const FEED_PX_S: Record<BurnKind, number> = { cut: 820, score: 1500 };
 const CORNER_SLOWDOWN: Record<BurnKind, number> = { cut: 0.72, score: 0.45 };
@@ -51,8 +50,7 @@ const SMOOTHING_RADIUS = 6;
 
 /** Plans each glyph's counters, then its bodies, nearest first. Then the signature, and back to `park`. */
 export function planToolpath(sheet: Sheet, park: Point): Toolpath {
-  const strokes: ({ kind: "cut"; points: Point[]; frees?: Piece } | { kind: "score"; points: Point[] })[] =
-    [];
+  const strokes: { burn: BurnKind; points: Point[]; frees?: Piece }[] = [];
   let cursor: Point = { x: 0, y: 0 };
 
   for (const glyph of sheet.glyphs) {
@@ -67,14 +65,14 @@ export function planToolpath(sheet: Sheet, park: Point): Toolpath {
         const { outline, frees } = remaining.splice(contourIndex, 1)[0];
         const points = [...outline.points.slice(pointIndex), ...outline.points.slice(0, pointIndex)];
         points.push(points[0]);
-        strokes.push({ kind: "cut", points, frees });
+        strokes.push({ burn: "cut", points, frees });
         cursor = points[0];
       }
     }
   }
 
   if (sheet.signature.length > 1) {
-    strokes.push({ kind: "score", points: sheet.signature });
+    strokes.push({ burn: "score", points: sheet.signature });
   }
 
   const start = strokes[0]?.points[0] ?? park;
@@ -90,16 +88,12 @@ export function planToolpath(sheet: Sheet, park: Point): Toolpath {
       totalDuration += travelDur;
     }
 
-    const pierceDur = PIERCE_S[stroke.kind];
+    const pierceDur = PIERCE_S[stroke.burn];
     moves.push({ kind: "pierce", duration: pierceDur });
     totalDuration += pierceDur;
 
-    const { segments, duration: burnDur } = buildSegments(stroke.points, stroke.kind);
-    if (stroke.kind === "cut") {
-      moves.push({ kind: "cut", duration: burnDur, segments, frees: stroke.frees });
-    } else {
-      moves.push({ kind: "score", duration: burnDur, segments });
-    }
+    const { segments, duration: burnDur } = buildSegments(stroke.points, stroke.burn);
+    moves.push({ kind: "burn", burn: stroke.burn, duration: burnDur, segments, frees: stroke.frees });
     totalDuration += burnDur;
     cursor = stroke.points[stroke.points.length - 1];
   }
@@ -147,20 +141,19 @@ function evaluateMoves(
         case "pierce":
           pose = { at: pos, firing: true, pierce: 1 - progress };
           break;
-        case "cut":
-        case "score":
+        case "burn":
           pose = { at: pointAlong(pos, move.segments, localTime), firing: true, pierce: 0 };
           break;
       }
     }
 
-    if (move.kind === "cut" || move.kind === "score") {
+    if (move.kind === "burn") {
       const burnFrom = clamp(prevTime - start, 0, move.duration);
       const burnTo = clamp(time - start, 0, move.duration);
       if (burnTo > burnFrom) {
-        burned.push({ kind: move.kind, points: sliceSegments(pos, move.segments, burnFrom, burnTo) });
+        burned.push({ kind: move.burn, points: sliceSegments(pos, move.segments, burnFrom, burnTo) });
       }
-      if (move.kind === "cut" && move.frees && prevTime < end && end <= time) {
+      if (move.frees && prevTime < end && end <= time) {
         freed.push(move.frees);
       }
       if (time >= start && time - trailWindow <= end) {
