@@ -5,7 +5,7 @@ import {
   collectPairContacts,
   collectWallContacts,
   nearRect,
-  solveContact,
+  solveContacts,
   type Contact,
 } from "./contacts";
 import { buildShape, type Cutout, type Shape } from "./shape";
@@ -46,10 +46,12 @@ interface DragState {
 
 const SIM = {
   gravity: 2100,
-  maxSpeed: 4000,
+  maxSpeed: 2800,
+  maxSpin: 30,
   minSubsteps: 3,
-  maxSubsteps: 64,
-  iterations: 10,
+  maxSubsteps: 128,
+  maxSubstepTravel: 0.5,
+  iterations: 16,
   spinKeptPerS: 0.998 ** 180,
   swingDamping: 3.5,
   swingDrag: 2,
@@ -174,17 +176,10 @@ export class PhysicsWorld {
     const release = this.releaseVelocity(trail);
     if (release && Math.hypot(release.pinVx, release.pinVy) >= THROW.idleSpeed) {
       const offset = rotate(anchor, Math.cos(body.angle), Math.sin(body.angle));
-      let vx = release.pinVx + release.spin * offset.y;
-      let vy = release.pinVy - release.spin * offset.x;
-      const speed = Math.hypot(vx, vy);
-      if (speed > SIM.maxSpeed) {
-        const scale = SIM.maxSpeed / speed;
-        vx *= scale;
-        vy *= scale;
-      }
-      body.vx = vx;
-      body.vy = vy;
+      body.vx = release.pinVx + release.spin * offset.y;
+      body.vy = release.pinVy - release.spin * offset.x;
       body.spin = release.spin;
+      this.clampVelocity(body);
     }
 
     this.wake(body);
@@ -237,6 +232,17 @@ export class PhysicsWorld {
   private wake(body: Body) {
     body.asleep = false;
     body.stillTime = 0;
+  }
+
+  private clampVelocity(body: Body): number {
+    const speed = Math.hypot(body.vx, body.vy);
+    if (speed > SIM.maxSpeed) {
+      const scale = SIM.maxSpeed / speed;
+      body.vx *= scale;
+      body.vy *= scale;
+    }
+    body.spin = clamp(body.spin, -SIM.maxSpin, SIM.maxSpin);
+    return Math.min(speed, SIM.maxSpeed);
   }
 
   private maxPointSpeed(body: Body): number {
@@ -293,7 +299,7 @@ export class PhysicsWorld {
           Math.hypot(this.drag.target.x - this.drag.from.x, this.drag.target.y - this.drag.from.y),
         );
       }
-      substeps = Math.max(substeps, Math.ceil(travel / body.shape.radius));
+      substeps = Math.max(substeps, Math.ceil(travel / (SIM.maxSubstepTravel * body.shape.radius)));
     }
     return Math.min(substeps, SIM.maxSubsteps);
   }
@@ -313,7 +319,7 @@ export class PhysicsWorld {
     let errX = body.x + offset.x - target.x;
     let errY = body.y + offset.y - target.y;
     const gap = Math.hypot(errX, errY);
-    const maxReach = body.shape.radius;
+    const maxReach = SIM.maxSubstepTravel * body.shape.radius;
     if (gap > maxReach) {
       errX *= maxReach / gap;
       errY *= maxReach / gap;
@@ -344,12 +350,6 @@ export class PhysicsWorld {
     if (this.drag && dragTarget) this.applyPinConstraint(this.drag, dt, dragTarget);
 
     const contacts: Contact[] = [];
-    for (const body of this.bodies) {
-      if (body.asleep) continue;
-      collectWallContacts(body, this.width, this.height, dt, contacts);
-      collectObstacleContacts(body, this.obstacles, dt, contacts);
-    }
-
     const wakeBody = (body: Body) => this.wake(body);
     const canWake = (mover: Body) =>
       this.drag?.body === mover || this.maxPointSpeed(mover) > SIM.sleepSpeed * 2;
@@ -358,27 +358,27 @@ export class PhysicsWorld {
         const a = this.bodies[i];
         const b = this.bodies[j];
         if (a.asleep && b.asleep) continue;
-        collectPairContacts(a, b, dt, contacts, canWake, wakeBody);
+        collectPairContacts(a, b, contacts, canWake, wakeBody);
       }
-    }
-
-    for (let iter = 0; iter < SIM.iterations; iter++) {
-      for (const contact of contacts) solveContact(contact);
     }
 
     for (const body of this.bodies) {
       if (body.asleep) continue;
-      const speed = Math.hypot(body.vx, body.vy);
-      if (speed > SIM.maxSpeed && this.drag?.body !== body) {
-        const scale = SIM.maxSpeed / speed;
-        body.vx *= scale;
-        body.vy *= scale;
-      }
+      collectWallContacts(body, this.width, this.height, contacts);
+      collectObstacleContacts(body, this.obstacles, contacts);
+    }
+
+    solveContacts(contacts, SIM.iterations);
+
+    for (const body of this.bodies) {
+      if (body.asleep) continue;
+      const isDragged = this.drag?.body === body;
+      const speed = isDragged ? Math.hypot(body.vx, body.vy) : this.clampVelocity(body);
       body.x += body.vx * dt;
       body.y += body.vy * dt;
       body.angle += body.spin * dt;
 
-      if (this.drag?.body !== body && speed < SIM.sleepSpeed && Math.abs(body.spin) < SIM.sleepSpin) {
+      if (!isDragged && speed < SIM.sleepSpeed && Math.abs(body.spin) < SIM.sleepSpin) {
         body.stillTime += dt;
         if (body.stillTime > SIM.sleepDelay) {
           body.asleep = true;

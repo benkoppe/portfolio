@@ -192,8 +192,16 @@ async function physicsSuite({ trials, seed }) {
 
     const mover = bodies[moverIndex];
     const target = bodies[targetIndex];
+    // Back the target against the left wall on half of throws to test high-speed pinching.
+    if (kind === "throw" && trial % 2 === 0) {
+      target.x = 70;
+      target.y = height - 70;
+      target.asleep = false;
+      advance(1000);
+    }
     const grab = bodyMatrix(mover).transformPoint(findLocalPoint(mover, false));
-    const above = { x: target.x + random(-40, 40), y: random(100, 320) };
+    const offsetX = kind === "drop" || kind === "press" ? random(-40, 40) : random(140, 340);
+    const above = { x: Math.min(width - 100, target.x + offsetX), y: random(100, 320) };
 
     pointer("pointerdown", grab.x, grab.y);
     for (let i = 1; i <= 30; i++) {
@@ -213,19 +221,20 @@ async function physicsSuite({ trials, seed }) {
       }
     };
     if (kind === "sweep") {
-      speed = random(40, 150);
+      speed = random(40, 240);
       const far = { x: 2 * target.x - above.x, y: 2 * target.y - above.y };
-      toward(far, Math.ceil(Math.hypot(far.x - above.x, far.y - above.y) / speed));
+      toward(far, Math.max(2, Math.ceil(Math.hypot(far.x - above.x, far.y - above.y) / speed)));
     } else if (kind === "press") {
       toward({ x: target.x, y: target.y }, 20);
       advance(1000);
     } else if (kind === "throw") {
-      speed = random(40, 80);
+      speed = random(80, 260);
       const dx = target.x - above.x;
       const dy = target.y - above.y;
       const len = Math.hypot(dx, dy);
       release = { ...above };
-      for (let i = 0; i < 4; i++) {
+      const steps = Math.max(2, Math.floor(len / speed));
+      for (let i = 0; i < steps; i++) {
         release = { x: release.x + (dx / len) * speed, y: release.y + (dy / len) * speed };
         pointer("pointermove", release.x, release.y);
         frame();
@@ -234,17 +243,22 @@ async function physicsSuite({ trials, seed }) {
     pointer("pointerup", release.x, release.y);
     advance(4000);
 
-    // Shave each letter by EDGE_PX so normal edge contact doesn't count as lodging.
+    // Measure outer-outline overlap (shaved by EDGE_PX) to catch both wood-in-wood and counter-hole traps.
     const g = makeLayer();
     g.globalCompositeOperation = "lighter";
-    for (const body of [mover, target]) {
+    for (const [body, idx] of [
+      [mover, moverIndex],
+      [target, targetIndex],
+    ]) {
       const own = makeLayer();
+      const outline = new Path2D();
+      outline.addPath(sheet.pieces[idx].outline.path, new DOMMatrix().translate(-body.home.x, -body.home.y));
       own.setTransform(bodyMatrix(body));
       own.fillStyle = "rgb(100,0,0)";
-      own.fill(body.shape.path, "evenodd");
+      own.fill(outline);
       own.globalCompositeOperation = "destination-out";
       own.lineWidth = 2 * EDGE_PX;
-      own.stroke(body.shape.path);
+      own.stroke(outline);
       g.drawImage(own.canvas, 0, 0);
     }
     const pixels = g.getImageData(0, 0, width, height).data;

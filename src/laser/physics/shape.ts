@@ -16,17 +16,6 @@ export interface Shape {
   readonly invInertia: number;
 }
 
-const BOUNDARY_RING: readonly [number, number][] = [
-  [2, 0],
-  [-2, 0],
-  [0, 2],
-  [0, -2],
-  [1.4, 1.4],
-  [-1.4, 1.4],
-  [1.4, -1.4],
-  [-1.4, -1.4],
-];
-
 export function bodyStepFor(slotHeight: number): number {
   return clamp(slotHeight / 24, 3.5, 8);
 }
@@ -35,47 +24,64 @@ export function spatialKey(cellX: number, cellY: number): number {
   return (cellX + 2048) * 4096 + (cellY + 2048);
 }
 
+/**
+ * Samples the cutout on a uniform grid (with 3x3 sub-sampling per cell so thin serifs and
+ * hairlines are never skipped) to build a solid circle collider and compute mass and inertia.
+ */
 export function buildShape(
   { path, bbox }: Cutout,
   step: number,
   hitCtx: CanvasRenderingContext2D,
 ): { shape: Shape; centroid: Point } | null {
   const isInside = (x: number, y: number) => hitCtx.isPointInPath(path, x, y, "evenodd");
-  const samples: { x: number; y: number; onBoundary: boolean }[] = [];
+  const sub = 3;
+  const subStep = step / sub;
+  const subMass = subStep * subStep;
+  const subSelfInertia = (subStep * subStep) / 6;
 
-  for (let y = bbox.top + step / 2; y < bbox.bottom; y += step) {
-    for (let x = bbox.left + step / 2; x < bbox.right; x += step) {
-      if (!isInside(x, y)) continue;
-      const onBoundary = BOUNDARY_RING.some(([dx, dy]) => !isInside(x + dx * step, y + dy * step));
-      samples.push({ x, y, onBoundary });
+  const subSamples: Point[] = [];
+  const cellCenters: Point[] = [];
+
+  for (let y = bbox.top; y < bbox.bottom; y += step) {
+    for (let x = bbox.left; x < bbox.right; x += step) {
+      let sumX = 0;
+      let sumY = 0;
+      let hits = 0;
+      for (let sy = 0; sy < sub; sy++) {
+        const py = y + (sy + 0.5) * subStep;
+        for (let sx = 0; sx < sub; sx++) {
+          const px = x + (sx + 0.5) * subStep;
+          if (!isInside(px, py)) continue;
+          subSamples.push({ x: px, y: py });
+          sumX += px;
+          sumY += py;
+          hits++;
+        }
+      }
+      if (hits > 0) cellCenters.push({ x: sumX / hits, y: sumY / hits });
     }
   }
-  if (!samples.length) return null;
+  if (!subSamples.length) return null;
 
   let cx = 0;
   let cy = 0;
-  for (const s of samples) {
+  for (const s of subSamples) {
     cx += s.x;
     cy += s.y;
   }
-  cx /= samples.length;
-  cy /= samples.length;
+  cx /= subSamples.length;
+  cy /= subSamples.length;
 
-  const cellMass = step * step;
-  const totalMass = cellMass * samples.length;
-  const cellSelfInertia = (step * step) / 6;
+  const totalMass = subMass * subSamples.length;
   let inertia = 0;
-  for (const s of samples) {
+  for (const s of subSamples) {
     const dx = s.x - cx;
     const dy = s.y - cy;
-    inertia += cellMass * (dx * dx + dy * dy + cellSelfInertia);
+    inertia += subMass * (dx * dx + dy * dy + subSelfInertia);
   }
 
   const radius = step * 0.62;
-  const circles: Point[] = [];
-  for (const s of samples) {
-    if (s.onBoundary) circles.push({ x: s.x - cx, y: s.y - cy });
-  }
+  const circles = cellCenters.map((c) => ({ x: c.x - cx, y: c.y - cy }));
 
   const cell = radius * 2;
   const hash = new Map<number, number[]>();
