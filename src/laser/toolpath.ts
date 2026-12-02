@@ -43,11 +43,12 @@ const TRAVEL_MIN = 0.14;
 const PIERCE = 0.07; // dwell before each cut
 const SIG_PIERCE = 0.03;
 const HOLD = 0.35; // pause before the first pierce
+const SETTLE = 0.45; // pause after the last cut, before heading to rest
 const OUTRO = 0.8; // the trip back to rest
 
 /**
  * Plan the job: each glyph's counters, then its bodies, each group nearest-first from where
- * the head is; then the signature in one stroke; then back to rest.
+ * the head is; then the signature in one stroke; then a beat, and back to rest.
  */
 export function planToolpath(sheet: Sheet): Toolpath {
   const beams: ({ kind: "cut"; stroke: Stroke; frees: Piece | null } | { kind: "score"; stroke: Stroke })[] =
@@ -101,6 +102,8 @@ export function planToolpath(sheet: Sheet): Toolpath {
     t += dur;
     pos = pts[pts.length - 1];
   });
+  moves.push({ kind: "travel", t0: t, dur: SETTLE, from: pos, to: pos });
+  t += SETTLE;
   moves.push({ kind: "travel", t0: t, dur: OUTRO, from: pos, to: sheet.park });
   return { moves, duration: t + OUTRO, start };
 }
