@@ -1,0 +1,109 @@
+---
+/**
+ * Renders a name that gets laser-cut out of the page.
+ * The font is parsed here at build time; only the glyph outlines
+ * (a few KB of SVG path data) are shipped to the browser.
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import opentype from "opentype.js";
+
+interface Props {
+  name: string;
+  font?: string;
+}
+
+const { name, font = "src/assets/fonts/DMSerifDisplay-Regular.ttf" } = Astro.props;
+
+const buf = readFileSync(resolve(process.cwd(), font));
+const parsed = opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+const UNITS = 1000;
+const glyphPaths = parsed.getPaths(name, 0, 0, UNITS, { kerning: true });
+
+// Overall bounds, so the layout box hugs the ink.
+let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+for (const p of glyphPaths) {
+  const b = p.getBoundingBox();
+  if (b.isEmpty()) continue;
+  minX = Math.min(minX, b.x1); minY = Math.min(minY, b.y1);
+  maxX = Math.max(maxX, b.x2); maxY = Math.max(maxY, b.y2);
+}
+
+const r = (n: number) => Math.round(n * 10) / 10;
+const glyphs: string[][] = [];
+for (const p of glyphPaths) {
+  const contours: string[] = [];
+  let d = "";
+  for (const c of p.commands) {
+    if (c.type === "M") {
+      if (d) contours.push(d + "Z");
+      d = `M${r(c.x - minX)} ${r(c.y - minY)}`;
+    } else if (c.type === "L") d += `L${r(c.x - minX)} ${r(c.y - minY)}`;
+    else if (c.type === "Q") d += `Q${r(c.x1 - minX)} ${r(c.y1 - minY)} ${r(c.x - minX)} ${r(c.y - minY)}`;
+    else if (c.type === "C")
+      d += `C${r(c.x1 - minX)} ${r(c.y1 - minY)} ${r(c.x2 - minX)} ${r(c.y2 - minY)} ${r(c.x - minX)} ${r(c.y - minY)}`;
+  }
+  if (d) contours.push(d + "Z");
+  if (contours.length) glyphs.push(contours);
+}
+
+const data = { w: r(maxX - minX), h: r(maxY - minY), glyphs };
+---
+
+<header class="laser" data-laser>
+  <div class="laser-col">
+    <h1 class="laser-slot" data-laser-slot style={`aspect-ratio: ${data.w} / ${data.h}`}>
+      <span class="sr-only">{name}</span>
+      <!-- Static fallback (no JS): the finished cut-out. -->
+      <svg class="laser-static" viewBox={`0 0 ${data.w} ${data.h}`} aria-hidden="true">
+        <path d={glyphs.flat().join("")} fill-rule="evenodd"></path>
+      </svg>
+    </h1>
+  </div>
+  <script type="application/json" is:inline data-laser-json set:html={JSON.stringify(data)} />
+</header>
+
+<script>
+  import { initLaser } from "../scripts/laser";
+  document.querySelectorAll<HTMLElement>("[data-laser]").forEach(initLaser);
+</script>
+
+<style>
+  .laser {
+    position: relative;
+    padding: clamp(4rem, 12vh, 8rem) 0 clamp(2rem, 6vh, 3.5rem);
+    overflow: hidden;
+  }
+  .laser :global(.laser-layer) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .laser :global(.laser-scorch) {
+    opacity: 0.16;
+    filter: blur(2.5px);
+  }
+  .laser-col {
+    position: relative;
+    max-width: var(--col);
+    margin: 0 auto;
+    padding: 0 1.5rem;
+  }
+  .laser-slot {
+    margin: 0;
+    height: clamp(5rem, 18vw, 8.5rem);
+    max-width: 100%;
+  }
+  .laser-static {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: var(--under);
+  }
+  /* With JS the canvases take over. */
+  :global(.js) .laser-static {
+    visibility: hidden;
+  }
+</style>
