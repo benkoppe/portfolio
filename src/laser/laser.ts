@@ -5,7 +5,7 @@ import { clamp, easeInOut, lerp, smoothstep, type Pt } from "./geometry";
 import { CARRIAGE_H, machineFootprint } from "./machine";
 import { createPhysics, HOME_FLIGHT } from "./physics";
 import { layoutSheet, type Piece, type Sheet } from "./sheet";
-import { planToolpath, sweep, type Toolpath } from "./toolpath";
+import { planToolpath, sweep, type BeamKind, type Toolpath } from "./toolpath";
 
 const RESET_S = 0.9;
 const FX_BLEED_PX = 160;
@@ -16,8 +16,6 @@ type Phase =
   | { name: "cutting"; startedAt: number; lastT: number }
   | { name: "homing"; startedAt: number; from: Pt }
   | { name: "parked" };
-
-type Kind = "cut" | "score";
 
 interface Job {
   width: number;
@@ -90,7 +88,7 @@ export function initLaser(root: HTMLElement) {
   let phase: Phase = { name: "parked" };
   let raf = 0;
 
-  function burn(track: Pt[], kind: Kind) {
+  function burn(track: Pt[], kind: BeamKind) {
     if (track.length < 2) return;
     const score = kind === "score";
     stroke(scorch, track, score ? 4.5 : 7, "#5a3418");

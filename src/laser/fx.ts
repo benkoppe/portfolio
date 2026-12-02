@@ -1,8 +1,8 @@
 import { clamp, type Pt } from "./geometry";
 import { paintMachine } from "./machine";
-import { poseAt, sweep, type Toolpath } from "./toolpath";
+import { poseAt, sweep, type Pose, type Toolpath } from "./toolpath";
 
-interface Spark {
+interface Particle {
   x: number;
   y: number;
   vx: number;
@@ -10,8 +10,8 @@ interface Spark {
   born: number;
   life: number;
 }
-interface Smoke extends Spark {
-  r: number;
+interface Smoke extends Particle {
+  radius: number;
 }
 
 const TRAIL_S = 0.16;
@@ -24,13 +24,13 @@ function heat(h: number, alpha: number) {
 export function createFx(ctx: CanvasRenderingContext2D) {
   let width = 0;
   let height = 0;
-  let sparks: Spark[] = [];
+  let sparks: Particle[] = [];
   let smoke: Smoke[] = [];
   let head: Pt = { x: 0, y: 0 };
 
-  function machine(at: Pt, beam: boolean, pierce: number) {
-    head = at;
-    paintMachine(ctx, at, beam, pierce, width);
+  function machine(pose: Pose) {
+    head = pose.at;
+    paintMachine(ctx, pose, width);
   }
 
   return {
@@ -43,7 +43,7 @@ export function createFx(ctx: CanvasRenderingContext2D) {
     },
     idle(at: Pt) {
       ctx.clearRect(0, 0, width, height);
-      machine(at, false, 0);
+      machine({ at, firing: false });
     },
     reset() {
       sparks = [];
@@ -51,7 +51,8 @@ export function createFx(ctx: CanvasRenderingContext2D) {
     },
     frame(path: Toolpath, t: number, dt: number) {
       ctx.clearRect(0, 0, width, height);
-      const { at, beam, pierce } = poseAt(path, t);
+      const pose = poseAt(path, t);
+      const { at } = pose;
 
       for (const m of path.moves) {
         if (m.kind !== "cut" && m.kind !== "score") continue;
@@ -73,8 +74,8 @@ export function createFx(ctx: CanvasRenderingContext2D) {
         ctx.restore();
       }
 
-      if (beam) {
-        const rate = pierce > 0 ? 260 : 140;
+      if (pose.firing) {
+        const rate = pose.pierce > 0 ? 260 : 140;
         const n = Math.random() < (rate * dt) % 1 ? Math.ceil(rate * dt) : Math.floor(rate * dt);
         for (let i = 0; i < n; i++) {
           const ang = Math.random() * Math.PI * 2;
@@ -96,11 +97,11 @@ export function createFx(ctx: CanvasRenderingContext2D) {
             vy: -10 - Math.random() * 30,
             born: t,
             life: 0.5 + Math.random() * 0.5,
-            r: 2 + Math.random() * 3,
+            radius: 2 + Math.random() * 3,
           });
         }
       }
-      const alive = (q: Spark) => t - q.born < q.life;
+      const alive = (q: Particle) => t - q.born < q.life;
       sparks = sparks.filter(alive);
       smoke = smoke.filter(alive);
       for (const q of [...sparks, ...smoke]) {
@@ -110,7 +111,7 @@ export function createFx(ctx: CanvasRenderingContext2D) {
 
       for (const q of smoke) {
         const a = (t - q.born) / q.life;
-        const r = q.r + a * 14;
+        const r = q.radius + a * 14;
         const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
         g.addColorStop(0, `rgba(70,62,55,${0.07 * (1 - a)})`);
         g.addColorStop(1, "rgba(70,62,55,0)");
@@ -132,8 +133,8 @@ export function createFx(ctx: CanvasRenderingContext2D) {
       }
       ctx.restore();
 
-      if (beam) {
-        const radius = (28 + 16 * pierce) * (0.9 + Math.random() * 0.2);
+      if (pose.firing) {
+        const radius = (28 + 16 * pose.pierce) * (0.9 + Math.random() * 0.2);
         const g = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, radius);
         g.addColorStop(0, "rgba(255,255,245,1)");
         g.addColorStop(0.12, "rgba(255,236,190,0.95)");
@@ -145,7 +146,7 @@ export function createFx(ctx: CanvasRenderingContext2D) {
         ctx.fill();
       }
 
-      machine(at, beam, pierce);
+      machine(pose);
     },
   };
 }

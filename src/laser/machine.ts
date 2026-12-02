@@ -1,22 +1,18 @@
 import { context2d } from "./canvas";
 import type { Pt, Rect } from "./geometry";
+import type { Pose } from "./toolpath";
 
 const RAIL_W = 22;
 export const CARRIAGE_W = 54;
 export const CARRIAGE_H = 48;
 
-export function paintMachine(
-  ctx: CanvasRenderingContext2D,
-  at: Pt,
-  beam: boolean,
-  pierce: number,
-  pageRight: number,
-) {
+export function paintMachine(ctx: CanvasRenderingContext2D, pose: Pose, pageRight: number) {
+  const { at } = pose;
   rail(ctx, at, -Math.PI / 2, at.y + 60);
   rail(ctx, at, 0, pageRight - at.x + 60);
   carriage(ctx, at);
-  head(ctx, at, beam);
-  if (beam) bloom(ctx, at, pierce);
+  head(ctx, at, pose.firing);
+  if (pose.firing) bloom(ctx, at, pose.pierce);
 }
 
 /**
@@ -154,7 +150,7 @@ function carriage(ctx: CanvasRenderingContext2D, p: Pt) {
   }
 }
 
-function head(ctx: CanvasRenderingContext2D, p: Pt, beam: boolean) {
+function head(ctx: CanvasRenderingContext2D, p: Pt, firing: boolean) {
   const radius = 15;
   ctx.save();
   shadow(ctx, 0.38, 12, 10, 15);
@@ -195,7 +191,7 @@ function head(ctx: CanvasRenderingContext2D, p: Pt, beam: boolean) {
   ctx.beginPath();
   ctx.arc(p.x, p.y, 3.4, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = beam ? "#fff4dc" : "#0c0905";
+  ctx.fillStyle = firing ? "#fff4dc" : "#0c0905";
   ctx.beginPath();
   ctx.arc(p.x, p.y, 1.3, 0, Math.PI * 2);
   ctx.fill();

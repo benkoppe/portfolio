@@ -10,7 +10,8 @@ export interface Stroke {
 /** A cut through the sheet frees a letter body. Scoring is line work and frees nothing. */
 type Beam = { kind: "cut"; stroke: Stroke; frees: Piece | null } | { kind: "score"; stroke: Stroke };
 
-type Motion = { kind: "travel"; from: Pt; to: Pt } | { kind: "pierce"; at: Pt } | Beam;
+type Motion =
+  { kind: "dwell"; at: Pt } | { kind: "travel"; from: Pt; to: Pt } | { kind: "pierce"; at: Pt } | Beam;
 
 export type Move = Motion & { t0: number; dur: number };
 
@@ -21,14 +22,10 @@ export interface Toolpath {
   start: Pt;
 }
 
-export interface Pose {
-  at: Pt;
-  beam: boolean;
-  /** Falls from 1 to 0 through a pierce. */
-  pierce: number;
-}
+/** `pierce` falls from 1 to 0 through a pierce, and is 0 while cutting. */
+export type Pose = { at: Pt; firing: false } | { at: Pt; firing: true; pierce: number };
 
-type BeamKind = Beam["kind"];
+export type BeamKind = Beam["kind"];
 
 const FEED_PX_S: Record<BeamKind, number> = { cut: 820, score: 1500 };
 const CORNER_SLOWDOWN: Record<BeamKind, number> = { cut: 0.72, score: 0.45 };
@@ -78,7 +75,7 @@ export function planToolpath(sheet: Sheet): Toolpath {
   }
 
   const start = beams[0]?.stroke.pts[0] ?? sheet.park;
-  const moves: Move[] = [{ kind: "travel", t0: 0, dur: HOLD_S, from: start, to: start }];
+  const moves: Move[] = [{ kind: "dwell", t0: 0, dur: HOLD_S, at: start }];
   let t = HOLD_S;
   pos = start;
   for (const [i, beam] of beams.entries()) {
@@ -96,7 +93,7 @@ export function planToolpath(sheet: Sheet): Toolpath {
     t += dur;
     pos = pts[pts.length - 1];
   }
-  moves.push({ kind: "travel", t0: t, dur: SETTLE_S, from: pos, to: pos });
+  moves.push({ kind: "dwell", t0: t, dur: SETTLE_S, at: pos });
   t += SETTLE_S;
   moves.push({ kind: "travel", t0: t, dur: OUTRO_S, from: pos, to: sheet.park });
   return { moves, duration: t + OUTRO_S, start };
@@ -106,13 +103,15 @@ export function poseAt(path: Toolpath, t: number): Pose {
   const m = path.moves.find((m) => t < m.t0 + m.dur) ?? path.moves[path.moves.length - 1];
   const lt = clamp(t - m.t0, 0, m.dur);
   switch (m.kind) {
+    case "dwell":
+      return { at: m.at, firing: false };
     case "travel":
-      return { at: lerp(m.from, m.to, easeInOut(lt / m.dur)), beam: false, pierce: 0 };
+      return { at: lerp(m.from, m.to, easeInOut(lt / m.dur)), firing: false };
     case "pierce":
-      return { at: m.at, beam: true, pierce: 1 - lt / m.dur };
+      return { at: m.at, firing: true, pierce: 1 - lt / m.dur };
     case "cut":
     case "score":
-      return { at: pointAt(m.stroke, lt).p, beam: true, pierce: 0 };
+      return { at: pointAt(m.stroke, lt).p, firing: true, pierce: 0 };
     default: {
       const unhandled: never = m;
       return unhandled;
