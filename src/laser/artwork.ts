@@ -22,43 +22,59 @@ export function cutArtwork(name: string, fontPath: string, signature: DesignPoin
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const p of paths) {
-    const b = p.getBoundingBox();
-    if (b.isEmpty()) continue;
-    minX = Math.min(minX, b.x1);
-    minY = Math.min(minY, b.y1);
-    maxX = Math.max(maxX, b.x2);
-    maxY = Math.max(maxY, b.y2);
+  for (const path of paths) {
+    const box = path.getBoundingBox();
+    if (box.isEmpty()) continue;
+    minX = Math.min(minX, box.x1);
+    minY = Math.min(minY, box.y1);
+    maxX = Math.max(maxX, box.x2);
+    maxY = Math.max(maxY, box.y2);
   }
   const width = maxX - minX;
   const height = maxY - minY;
-  const x = (v: number) => round(v - minX);
-  const y = (v: number) => round(v - minY);
+  const shiftX = (v: number) => round(v - minX);
+  const shiftY = (v: number) => round(v - minY);
 
   const glyphs: string[][] = [];
-  for (const p of paths) {
+  for (const path of paths) {
     const contours: string[] = [];
     let d = "";
-    for (const c of p.commands) {
-      if (c.type === "M") {
+    for (const cmd of path.commands) {
+      if (cmd.type === "M") {
         if (d) contours.push(d + "Z");
-        d = `M${x(c.x)} ${y(c.y)}`;
-      } else if (c.type === "L") d += `L${x(c.x)} ${y(c.y)}`;
-      else if (c.type === "Q") d += `Q${x(c.x1)} ${y(c.y1)} ${x(c.x)} ${y(c.y)}`;
-      else if (c.type === "C") d += `C${x(c.x1)} ${y(c.y1)} ${x(c.x2)} ${y(c.y2)} ${x(c.x)} ${y(c.y)}`;
+        d = `M${shiftX(cmd.x)} ${shiftY(cmd.y)}`;
+      } else if (cmd.type === "L") {
+        d += `L${shiftX(cmd.x)} ${shiftY(cmd.y)}`;
+      } else if (cmd.type === "Q") {
+        d += `Q${shiftX(cmd.x1)} ${shiftY(cmd.y1)} ${shiftX(cmd.x)} ${shiftY(cmd.y)}`;
+      } else if (cmd.type === "C") {
+        d += `C${shiftX(cmd.x1)} ${shiftY(cmd.y1)} ${shiftX(cmd.x2)} ${shiftY(cmd.y2)} ${shiftX(cmd.x)} ${shiftY(cmd.y)}`;
+      }
     }
     if (d) contours.push(d + "Z");
     if (contours.length) glyphs.push(contours);
   }
 
-  if (!signature.length) return { w: round(width), h: round(height), glyphs, sig: [] };
+  if (!signature.length) {
+    return { w: round(width), h: round(height), glyphs, sig: [] };
+  }
 
-  const k = (SIGNATURE.capHeight * height) / SIGNATURE_CAP;
+  const scale = (SIGNATURE.capHeight * height) / SIGNATURE_CAP;
   const cos = Math.cos(SIGNATURE.tilt);
   const sin = Math.sin(SIGNATURE.tilt);
-  const pts = signature.map(([px, py]) => [(px * cos - py * sin) * k, (px * sin + py * cos) * k]);
-  const dx = width + SIGNATURE.gap * height - Math.min(...pts.map((p) => p[0]));
-  const sig = pts.flatMap(([px, py]) => [round(px + dx), round(py + height)]);
-  const totalWidth = Math.max(width, ...pts.map((p) => p[0] + dx));
+  const rotated: [number, number][] = [];
+  let sigMinX = Infinity;
+  let sigMaxX = -Infinity;
+  for (const [px, py] of signature) {
+    const rx = (px * cos - py * sin) * scale;
+    const ry = (px * sin + py * cos) * scale;
+    rotated.push([rx, ry]);
+    if (rx < sigMinX) sigMinX = rx;
+    if (rx > sigMaxX) sigMaxX = rx;
+  }
+
+  const offsetX = width + SIGNATURE.gap * height - sigMinX;
+  const sig = rotated.flatMap(([px, py]) => [round(px + offsetX), round(py + height)]);
+  const totalWidth = Math.max(width, sigMaxX + offsetX);
   return { w: round(totalWidth), h: round(height), glyphs, sig };
 }

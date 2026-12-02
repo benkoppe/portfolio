@@ -1,6 +1,6 @@
 // Drops, throws, sweeps and presses every letter into every other letter with the real physics
 // module, and fails if any pair ends up lodged inside each other. Also fails if a dragged letter
-// doesn't stay under the cursor.
+// doesn't stay under the cursor or keeps spinning after a hard shake.
 //   pnpm stress [trials] [seed]
 import { withSite } from "./lib/browser.mjs";
 
@@ -13,7 +13,7 @@ async function run({ trials, seed }) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const data = JSON.parse(doc.querySelector("[data-laser-json]")?.textContent ?? "");
   const { layoutSheet } = await import("/src/laser/sheet.ts");
-  const { createPhysics } = await import("/src/laser/physics.ts");
+  const { bodyStepFor, createPhysics } = await import("/src/laser/physics/index.ts");
 
   let now = 0;
   performance.now = () => now;
@@ -31,6 +31,7 @@ async function run({ trials, seed }) {
   const slotWidth = 340;
   const slot = new DOMRect(470, 120, slotWidth, (slotWidth * data.h) / data.w);
   const sheet = layoutSheet(data, new DOMRect(0, 0, width, 400), slot);
+  const bodyStep = bodyStepFor(slot.height);
   const hit = document.createElement("canvas").getContext("2d");
   const FRAME_MS = 1000 / 60;
 
@@ -44,29 +45,14 @@ async function run({ trials, seed }) {
   for (let a = 0; a < sheet.pieces.length; a++)
     for (let b = 0; b < sheet.pieces.length; b++) if (a !== b) pairs.push([a, b]);
 
+  const bodyMatrix = (body) => new DOMMatrix().translate(body.x, body.y).rotate((body.angle * 180) / Math.PI);
+
   const results = [];
   for (let trial = 0; trial < trials; trial++) {
     const [moverIndex, targetIndex] = pairs[trial % pairs.length];
     const kind = KINDS[Math.floor(trial / pairs.length) % KINDS.length];
 
-    // Records each body's last drawn transform, keyed by its path.
-    const poses = new Map();
-    const real = document.createElement("canvas").getContext("2d");
-    const ctx = new Proxy(real, {
-      get(target, prop) {
-        if (prop === "fill")
-          return (path, rule) => {
-            poses.set(path, target.getTransform());
-            target.fill(path, rule);
-          };
-        const value = target[prop];
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-      set(target, prop, value) {
-        target[prop] = value;
-        return true;
-      },
-    });
+    const ctx = document.createElement("canvas").getContext("2d");
     let due = false;
     const lifetime = new AbortController();
     const physics = createPhysics({
@@ -101,30 +87,28 @@ async function run({ trials, seed }) {
         }),
       );
 
-    const paths = sheet.pieces.map((piece) => {
-      const before = new Set(poses.keys());
-      physics.add(piece, { x: 0, y: 0 }, sheet.bodyStep);
+    const bodies = sheet.pieces.map((piece) => {
+      physics.add(piece, { x: 0, y: 0 }, bodyStep);
+      const body = physics.bodies[physics.bodies.length - 1];
       advance(FRAME_MS);
-      return [...poses.keys()].find((p) => !before.has(p));
+      return body;
     });
     advance(3000);
-    const mover = paths[moverIndex];
-    const target = paths[targetIndex];
+    const mover = bodies[moverIndex];
+    const target = bodies[targetIndex];
 
-    const inside = (path, x, y) => {
-      const p = poses.get(path).inverse().transformPoint(new DOMPoint(x, y));
-      return hit.isPointInPath(path, p.x, p.y, "evenodd");
+    const inside = (body, x, y) => {
+      const p = bodyMatrix(body).inverse().transformPoint(new DOMPoint(x, y));
+      return hit.isPointInPath(body.shape.path, p.x, p.y, "evenodd");
     };
-    const centre = poses.get(mover);
     let grab = null;
     for (let r = 0; r < 80 && !grab; r++)
       for (let a = 0; a < 24 && !grab; a++) {
-        const x = centre.e + r * Math.cos((a / 24) * Math.PI * 2);
-        const y = centre.f + r * Math.sin((a / 24) * Math.PI * 2);
+        const x = mover.x + r * Math.cos((a / 24) * Math.PI * 2);
+        const y = mover.y + r * Math.sin((a / 24) * Math.PI * 2);
         if (inside(mover, x, y)) grab = { x, y };
       }
-    const aim = poses.get(target);
-    const above = { x: aim.e + random(-40, 40), y: random(100, 320) };
+    const above = { x: target.x + random(-40, 40), y: random(100, 320) };
     pointer("pointerdown", grab.x, grab.y);
     for (let i = 1; i <= 30; i++) {
       pointer("pointermove", grab.x + ((above.x - grab.x) * i) / 30, grab.y + ((above.y - grab.y) * i) / 30);
@@ -144,16 +128,16 @@ async function run({ trials, seed }) {
     if (kind === "sweep") {
       // Drag it fast straight through the target and let go on the far side.
       speed = random(40, 150);
-      const far = { x: 2 * aim.e - above.x, y: 2 * aim.f - above.y };
+      const far = { x: 2 * target.x - above.x, y: 2 * target.y - above.y };
       toward(far, Math.ceil(Math.hypot(far.x - above.x, far.y - above.y) / speed));
     } else if (kind === "press") {
       // Press it into the target's middle for a second and let go there.
-      toward({ x: aim.e, y: aim.f }, 20);
+      toward({ x: target.x, y: target.y }, 20);
       advance(1000);
     } else if (kind === "throw") {
       speed = random(40, 80);
-      const dx = aim.e - above.x;
-      const dy = aim.f - above.y;
+      const dx = target.x - above.x;
+      const dy = target.y - above.y;
       const len = Math.hypot(dx, dy);
       release = { ...above };
       for (let i = 0; i < 4; i++) {
@@ -175,14 +159,14 @@ async function run({ trials, seed }) {
     };
     const g = layer();
     g.globalCompositeOperation = "lighter";
-    for (const path of [mover, target]) {
+    for (const body of [mover, target]) {
       const own = layer();
-      own.setTransform(poses.get(path));
+      own.setTransform(bodyMatrix(body));
       own.fillStyle = "rgb(100,0,0)";
-      own.fill(path, "evenodd");
+      own.fill(body.shape.path, "evenodd");
       own.globalCompositeOperation = "destination-out";
       own.lineWidth = 2 * EDGE_PX;
-      own.stroke(path);
+      own.stroke(body.shape.path);
       g.drawImage(own.canvas, 0, 0);
     }
     const pixels = g.getImageData(0, 0, width, height).data;
@@ -208,33 +192,12 @@ async function tracking() {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const data = JSON.parse(doc.querySelector("[data-laser-json]")?.textContent ?? "");
   const { layoutSheet } = await import("/src/laser/sheet.ts");
-  const { createPhysics } = await import("/src/laser/physics.ts");
+  const { bodyStepFor, createPhysics } = await import("/src/laser/physics/index.ts");
   let now = 0;
   performance.now = () => now;
-  const sheet = layoutSheet(
-    data,
-    new DOMRect(0, 0, innerWidth, 400),
-    new DOMRect(470, 120, 340, (340 * data.h) / data.w),
-  );
-  let pose = null;
-  let bodyPath = null;
-  const real = document.createElement("canvas").getContext("2d");
-  const ctx = new Proxy(real, {
-    get(target, prop) {
-      if (prop === "fill")
-        return (path, rule) => {
-          pose = target.getTransform();
-          bodyPath = path;
-          target.fill(path, rule);
-        };
-      const value = target[prop];
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-    set(target, prop, value) {
-      target[prop] = value;
-      return true;
-    },
-  });
+  const slot = new DOMRect(470, 120, 340, (340 * data.h) / data.w);
+  const sheet = layoutSheet(data, new DOMRect(0, 0, innerWidth, 400), slot);
+  const ctx = document.createElement("canvas").getContext("2d");
   let due = false;
   const lifetime = new AbortController();
   const physics = createPhysics({
@@ -265,21 +228,25 @@ async function tracking() {
         cancelable: true,
       }),
     );
+
   const piece = sheet.pieces[0];
-  physics.add(piece, { x: 0, y: 0 }, sheet.bodyStep);
+  physics.add(piece, { x: 0, y: 0 }, bodyStepFor(slot.height));
+  const body = physics.bodies[0];
   for (let i = 0; i < 240; i++) frame();
+
+  const bodyMatrix = () => new DOMMatrix().translate(body.x, body.y).rotate((body.angle * 180) / Math.PI);
   const hit = document.createElement("canvas").getContext("2d");
   // Grab the point furthest from the centre, where it has the most leverage to swing.
   let local = null;
   for (let r = 0; r < 90; r++)
     for (let a = 0; a < 48; a++) {
       const p = new DOMPoint(r * Math.cos((a / 48) * Math.PI * 2), r * Math.sin((a / 48) * Math.PI * 2));
-      if (hit.isPointInPath(bodyPath, p.x, p.y, "evenodd")) local = p;
+      if (hit.isPointInPath(body.shape.path, p.x, p.y, "evenodd")) local = p;
     }
-  const start = pose.transformPoint(local);
+  const start = bodyMatrix().transformPoint(local);
   pointer("pointerdown", start.x, start.y);
   const trail = (x, y) => {
-    const p = pose.transformPoint(local);
+    const p = bodyMatrix().transformPoint(local);
     return Math.hypot(p.x - x, p.y - y);
   };
   const centre = { x: 640, y: 330 };
@@ -313,11 +280,11 @@ async function tracking() {
     frame();
   }
   pointer("pointermove", rest.x, rest.y);
-  let heading = Math.atan2(pose.b, pose.a);
+  let heading = body.angle;
   let turned = 0;
   for (let i = 0; i < 60; i++) {
     frame();
-    const next = Math.atan2(pose.b, pose.a);
+    const next = body.angle;
     turned += Math.abs(((next - heading + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
     heading = next;
   }
