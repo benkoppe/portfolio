@@ -4,7 +4,6 @@ import type { Body } from "./world";
 
 interface ContactBody {
   readonly body: Body;
-  /** Vector from the body's center of mass to the contact point. */
   readonly offset: Point;
   readonly invMass: number;
   readonly invInertia: number;
@@ -12,9 +11,7 @@ interface ContactBody {
 
 export interface Contact {
   readonly a: ContactBody;
-  /** `null` when colliding with static geometry (viewport walls or obstacles). */
   readonly b: ContactBody | null;
-  /** Unit normal pointing from `b` toward `a`. */
   readonly normal: Point;
   readonly normalMass: number;
   readonly tangentMass: number;
@@ -23,12 +20,14 @@ export interface Contact {
   tangentImpulse: number;
 }
 
-const SLOP = 0.4;
-const BAUMGARTE_BETA = 0.22;
-const MAX_BIAS = 400;
-const RESTITUTION = 0.18;
-const RESTITUTION_THRESHOLD = -80;
-const FRICTION = 0.55;
+const SOLVER = {
+  slop: 0.4,
+  beta: 0.22,
+  maxBias: 400,
+  restitution: 0.18,
+  bounceSpeed: 80,
+  friction: 0.55,
+};
 
 const FACE_NORMALS: readonly [number, number][] = [
   [-1, 0],
@@ -62,18 +61,18 @@ function pushContact(
 
   const rCrossNA = sideA.offset.x * ny - sideA.offset.y * nx;
   const rCrossNB = sideB ? sideB.offset.x * ny - sideB.offset.y * nx : 0;
-  const effNormalInvMass =
+  const effNormal =
     sideA.invMass +
     (sideB?.invMass ?? 0) +
     sideA.invInertia * rCrossNA * rCrossNA +
     (sideB ? sideB.invInertia * rCrossNB * rCrossNB : 0);
-  if (effNormalInvMass <= 0) return;
+  if (effNormal <= 0) return;
 
   const tx = -ny;
   const ty = nx;
   const rCrossTA = sideA.offset.x * ty - sideA.offset.y * tx;
   const rCrossTB = sideB ? sideB.offset.x * ty - sideB.offset.y * tx : 0;
-  const effTangentInvMass =
+  const effTangent =
     sideA.invMass +
     (sideB?.invMass ?? 0) +
     sideA.invInertia * rCrossTA * rCrossTA +
@@ -85,15 +84,15 @@ function pushContact(
   const vby = sideB ? sideB.body.vy + sideB.body.spin * sideB.offset.x : 0;
   const normalVel = (vax - vbx) * nx + (vay - vby) * ny;
 
-  const baumgarte = Math.min(MAX_BIAS, (Math.max(0, penetration - SLOP) * BAUMGARTE_BETA) / dt);
-  const bounce = normalVel < RESTITUTION_THRESHOLD ? -RESTITUTION * normalVel : 0;
+  const baumgarte = Math.min(SOLVER.maxBias, (Math.max(0, penetration - SOLVER.slop) * SOLVER.beta) / dt);
+  const bounce = normalVel < -SOLVER.bounceSpeed ? -SOLVER.restitution * normalVel : 0;
 
   out.push({
     a: sideA,
     b: sideB,
     normal: { x: nx, y: ny },
-    normalMass: 1 / effNormalInvMass,
-    tangentMass: effTangentInvMass > 0 ? 1 / effTangentInvMass : 0,
+    normalMass: 1 / effNormal,
+    tangentMass: effTangent > 0 ? 1 / effTangent : 0,
     bias: baumgarte + bounce,
     normalImpulse: 0,
     tangentImpulse: 0,
@@ -191,9 +190,7 @@ export function collectPairContacts(
 ) {
   if (Math.hypot(first.x - second.x, first.y - second.y) > first.shape.bound + second.shape.bound) return;
 
-  // Iterate circles of the smaller shape against the larger shape's spatial hash.
   const [a, b] = first.shape.circles.length > second.shape.circles.length ? [second, first] : [first, second];
-
   const cosA = Math.cos(a.angle);
   const sinA = Math.sin(a.angle);
   const cosB = Math.cos(b.angle);
@@ -247,51 +244,38 @@ export function collectPairContacts(
   }
 }
 
-/** Applies one Gauss-Seidel sequential-impulse iteration (normal + Coulomb friction) without allocating. */
+function applyImpulse(a: ContactBody, b: ContactBody | null, px: number, py: number) {
+  a.body.vx += px * a.invMass;
+  a.body.vy += py * a.invMass;
+  a.body.spin += a.invInertia * (a.offset.x * py - a.offset.y * px);
+  if (b) {
+    b.body.vx -= px * b.invMass;
+    b.body.vy -= py * b.invMass;
+    b.body.spin -= b.invInertia * (b.offset.x * py - b.offset.y * px);
+  }
+}
+
 export function solveContact(contact: Contact) {
   const { a, b, normal } = contact;
-  const bodyA = a.body;
   const nx = normal.x;
   const ny = normal.y;
 
-  // Normal impulse.
-  let relVx = bodyA.vx - bodyA.spin * a.offset.y - (b ? b.body.vx - b.body.spin * b.offset.y : 0);
-  let relVy = bodyA.vy + bodyA.spin * a.offset.x - (b ? b.body.vy + b.body.spin * b.offset.x : 0);
+  let relVx = a.body.vx - a.body.spin * a.offset.y - (b ? b.body.vx - b.body.spin * b.offset.y : 0);
+  let relVy = a.body.vy + a.body.spin * a.offset.x - (b ? b.body.vy + b.body.spin * b.offset.x : 0);
   const normalVel = relVx * nx + relVy * ny;
   const prevNormal = contact.normalImpulse;
   contact.normalImpulse = Math.max(0, prevNormal - (normalVel - contact.bias) * contact.normalMass);
   const deltaNormal = contact.normalImpulse - prevNormal;
+  applyImpulse(a, b, deltaNormal * nx, deltaNormal * ny);
 
-  const pnx = deltaNormal * nx;
-  const pny = deltaNormal * ny;
-  bodyA.vx += pnx * a.invMass;
-  bodyA.vy += pny * a.invMass;
-  bodyA.spin += a.invInertia * (a.offset.x * pny - a.offset.y * pnx);
-  if (b) {
-    b.body.vx -= pnx * b.invMass;
-    b.body.vy -= pny * b.invMass;
-    b.body.spin -= b.invInertia * (b.offset.x * pny - b.offset.y * pnx);
-  }
-
-  // Friction (tangent) impulse.
-  relVx = bodyA.vx - bodyA.spin * a.offset.y - (b ? b.body.vx - b.body.spin * b.offset.y : 0);
-  relVy = bodyA.vy + bodyA.spin * a.offset.x - (b ? b.body.vy + b.body.spin * b.offset.x : 0);
+  relVx = a.body.vx - a.body.spin * a.offset.y - (b ? b.body.vx - b.body.spin * b.offset.y : 0);
+  relVy = a.body.vy + a.body.spin * a.offset.x - (b ? b.body.vy + b.body.spin * b.offset.x : 0);
   const tx = -ny;
   const ty = nx;
   const tangentVel = relVx * tx + relVy * ty;
-  const maxFriction = FRICTION * contact.normalImpulse;
+  const maxFriction = SOLVER.friction * contact.normalImpulse;
   const prevTangent = contact.tangentImpulse;
   contact.tangentImpulse = clamp(prevTangent - tangentVel * contact.tangentMass, -maxFriction, maxFriction);
   const deltaTangent = contact.tangentImpulse - prevTangent;
-
-  const ptx = deltaTangent * tx;
-  const pty = deltaTangent * ty;
-  bodyA.vx += ptx * a.invMass;
-  bodyA.vy += pty * a.invMass;
-  bodyA.spin += a.invInertia * (a.offset.x * pty - a.offset.y * ptx);
-  if (b) {
-    b.body.vx -= ptx * b.invMass;
-    b.body.vy -= pty * b.invMass;
-    b.body.spin -= b.invInertia * (b.offset.x * pty - b.offset.y * ptx);
-  }
+  applyImpulse(a, b, deltaTangent * tx, deltaTangent * ty);
 }

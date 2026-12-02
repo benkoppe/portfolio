@@ -1,12 +1,10 @@
 import { clamp, type Point, type Rect } from "../geometry";
 
-/** A piece of the sheet, relative to the origin it is added with. */
 export interface Cutout {
   path: Path2D;
   bbox: Rect;
 }
 
-/** Immutable collision and mass geometry for a body, centered on its center of mass. */
 export interface Shape {
   readonly path: Path2D;
   readonly radius: number;
@@ -18,11 +16,6 @@ export interface Shape {
   readonly invInertia: number;
 }
 
-const CIRCLE_RADIUS_FACTOR = 0.62;
-const HASH_OFFSET = 2048;
-const HASH_STRIDE = 4096;
-
-/** Sample ring around a grid cell to detect points near the glyph's boundary. */
 const BOUNDARY_RING: readonly [number, number][] = [
   [2, 0],
   [-2, 0],
@@ -34,19 +27,14 @@ const BOUNDARY_RING: readonly [number, number][] = [
   [-1.4, -1.4],
 ];
 
-/** Collision-circle spacing derived from the name slot height. */
 export function bodyStepFor(slotHeight: number): number {
   return clamp(slotHeight / 24, 3.5, 8);
 }
 
 export function spatialKey(cellX: number, cellY: number): number {
-  return (cellX + HASH_OFFSET) * HASH_STRIDE + (cellY + HASH_OFFSET);
+  return (cellX + 2048) * 4096 + (cellY + 2048);
 }
 
-/**
- * Voxelizes a cutout on a uniform grid to compute its mass, moment of inertia, and a thin band of
- * equal boundary collision circles indexed in a local spatial hash.
- */
 export function buildShape(
   { path, bbox }: Cutout,
   step: number,
@@ -66,9 +54,9 @@ export function buildShape(
 
   let cx = 0;
   let cy = 0;
-  for (const sample of samples) {
-    cx += sample.x;
-    cy += sample.y;
+  for (const s of samples) {
+    cx += s.x;
+    cy += s.y;
   }
   cx /= samples.length;
   cy /= samples.length;
@@ -77,26 +65,26 @@ export function buildShape(
   const totalMass = cellMass * samples.length;
   const cellSelfInertia = (step * step) / 6;
   let inertia = 0;
-  for (const sample of samples) {
-    const dx = sample.x - cx;
-    const dy = sample.y - cy;
+  for (const s of samples) {
+    const dx = s.x - cx;
+    const dy = s.y - cy;
     inertia += cellMass * (dx * dx + dy * dy + cellSelfInertia);
   }
 
-  const radius = step * CIRCLE_RADIUS_FACTOR;
+  const radius = step * 0.62;
   const circles: Point[] = [];
-  for (const sample of samples) {
-    if (sample.onBoundary) circles.push({ x: sample.x - cx, y: sample.y - cy });
+  for (const s of samples) {
+    if (s.onBoundary) circles.push({ x: s.x - cx, y: s.y - cy });
   }
 
   const cell = radius * 2;
   const hash = new Map<number, number[]>();
   let bound = 0;
   for (const [index, circle] of circles.entries()) {
-    const bucketKey = spatialKey(Math.floor(circle.x / cell), Math.floor(circle.y / cell));
-    const bucket = hash.get(bucketKey);
+    const key = spatialKey(Math.floor(circle.x / cell), Math.floor(circle.y / cell));
+    const bucket = hash.get(key);
     if (bucket) bucket.push(index);
-    else hash.set(bucketKey, [index]);
+    else hash.set(key, [index]);
     bound = Math.max(bound, Math.hypot(circle.x, circle.y) + radius);
   }
 

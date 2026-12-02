@@ -1,7 +1,3 @@
-/**
- * Pure 2D rigid-body simulation in viewport px. Each letter collides as a thin band of equal
- * circles just inside its outline, solved with adaptive substeps, sequential impulses, and sleeping.
- */
 import { context2d } from "../canvas";
 import { clamp, lerp, rotate, toLocal, type Point, type Rect } from "../geometry";
 import {
@@ -22,19 +18,16 @@ export interface BodyPose {
 
 export interface Body extends BodyPose {
   readonly shape: Shape;
-  /** Center of mass relative to the origin passed to `add()`. */
   readonly home: Point;
   vx: number;
   vy: number;
   spin: number;
   asleep: boolean;
   stillTime: number;
-  /** Passes through obstacles until clear of them, since pieces spawn under the head. */
   ghost: boolean;
 }
 
 interface MotionSample {
-  /** World position of the grabbed pin point on the body (free of pendulum wobble). */
   pinX: number;
   pinY: number;
   angle: number;
@@ -43,101 +36,34 @@ interface MotionSample {
 
 interface DragState {
   readonly body: Body;
-  /** Grabbed point in the body's local frame. */
   readonly anchor: Point;
   readonly pointerId: number;
-  /** Cursor position at the start of the current frame. */
   from: Point;
   target: Point;
   elapsed: number;
   trail: MotionSample[];
 }
 
-const GRAVITY = 2600;
-const MIN_SUBSTEPS = 3;
-const MAX_SUBSTEPS = 64;
-/**
- * Furthest a body may travel in one substep as a fraction of its circle radius, so fast letters
- * cannot tunnel through another letter's thin boundary band and lodge inside.
- */
-const MAX_SUBSTEP_TRAVEL = 1;
-const SPIN_KEPT_PER_S = 0.998 ** 180;
-/**
- * Air resistance on a held letter's swing about the grabbed pin:
- * `(SWING_DAMPING + SWING_DRAG * |spin|) * spin` per second, so fast whirls die quickly while
- * gentle swings linger.
- */
-const SWING_DAMPING = 3.5;
-const SWING_DRAG = 2;
-const SOLVER_ITERATIONS = 10;
-const SLEEP_LINEAR_SPEED = 14;
-const SLEEP_ANGULAR_SPEED = 0.12;
-const SLEEP_DELAY_S = 0.6;
-const MAX_SPEED = 4000;
-const PICK_BOUND_PAD_PX = 8;
-const PICK_CIRCLE_PAD_PX = 6;
+const SIM = {
+  gravity: 2600,
+  maxSpeed: 4000,
+  minSubsteps: 3,
+  maxSubsteps: 64,
+  iterations: 10,
+  spinKeptPerS: 0.998 ** 180,
+  swingDamping: 3.5,
+  swingDrag: 2,
+  sleepSpeed: 14,
+  sleepSpin: 0.12,
+  sleepDelay: 0.6,
+};
 
-/** Body-motion history kept while dragging to preserve flings across silent release frames. */
-const THROW_HISTORY_S = 0.12;
-const RELEASE_GRACE_S = 0.05;
-const THROW_WINDOW_S = 0.045;
-const THROW_IDLE_SPEED = 120;
-
-function wake(body: Body) {
-  body.asleep = false;
-  body.stillTime = 0;
-}
-
-function maxPointSpeed(body: Body): number {
-  return Math.hypot(body.vx, body.vy) + Math.abs(body.spin) * body.shape.bound;
-}
-
-function pinWorld(body: Body, anchor: Point): Point {
-  const offset = rotate(anchor, Math.cos(body.angle), Math.sin(body.angle));
-  return { x: body.x + offset.x, y: body.y + offset.y };
-}
-
-/**
- * Computes the pin's release velocity from recent body-pin positions, ignoring a brief stationary
- * tail (such as a silent frame on high-refresh displays or the pause while lifting off a button).
- */
-function releaseVelocity(
-  trail: readonly MotionSample[],
-): { pinVx: number; pinVy: number; spin: number } | null {
-  if (trail.length < 2) return null;
-  const latest = trail[trail.length - 1];
-
-  let endIndex = trail.length - 1;
-  while (endIndex > 0) {
-    const curr = trail[endIndex];
-    const prev = trail[endIndex - 1];
-    if (latest.t - prev.t > RELEASE_GRACE_S) break;
-    const segDt = curr.t - prev.t;
-    if (segDt <= 0) {
-      endIndex--;
-      continue;
-    }
-    const segSpeed = Math.hypot(curr.pinX - prev.pinX, curr.pinY - prev.pinY) / segDt;
-    if (segSpeed >= THROW_IDLE_SPEED) break;
-    endIndex--;
-  }
-
-  const end = trail[endIndex];
-  const targetStartTime = end.t - THROW_WINDOW_S;
-  let startIndex = endIndex;
-  while (startIndex > 0 && trail[startIndex].t > targetStartTime) {
-    startIndex--;
-  }
-  const start = trail[startIndex];
-  const span = end.t - start.t;
-  if (span <= 1e-4) return null;
-
-  return {
-    pinVx: (end.pinX - start.pinX) / span,
-    pinVy: (end.pinY - start.pinY) / span,
-    spin: (end.angle - start.angle) / span,
-  };
-}
+const THROW = {
+  history: 0.12,
+  grace: 0.05,
+  window: 0.045,
+  idleSpeed: 120,
+};
 
 export class PhysicsWorld {
   readonly bodies: Body[] = [];
@@ -154,7 +80,7 @@ export class PhysicsWorld {
     for (const body of this.bodies) {
       const margin = body.shape.bound * 0.3;
       body.x = clamp(body.x, margin, Math.max(margin, width - margin));
-      wake(body);
+      this.wake(body);
     }
   }
 
@@ -179,7 +105,6 @@ export class PhysicsWorld {
   }
 
   setObstacles(rects: Rect[]): boolean {
-    // Letters already under a newly parked machine pass through it rather than being shoved.
     if (!this.obstacles.length && rects.length) {
       for (const body of this.bodies) body.ghost = true;
     }
@@ -187,7 +112,7 @@ export class PhysicsWorld {
     let wokeAny = false;
     for (const body of this.bodies) {
       if (body.asleep && rects.some((rect) => nearRect(body, rect))) {
-        wake(body);
+        this.wake(body);
         wokeAny = true;
       }
     }
@@ -200,14 +125,14 @@ export class PhysicsWorld {
       const body = this.bodies[i];
       const dx = x - body.x;
       const dy = y - body.y;
-      const boundPad = body.shape.bound + PICK_BOUND_PAD_PX;
+      const boundPad = body.shape.bound + 8;
       if (dx * dx + dy * dy > boundPad * boundPad) continue;
 
       const local = toLocal(body, Math.cos(body.angle), Math.sin(body.angle), point);
       if (this.hitCtx.isPointInPath(body.shape.path, local.x, local.y, "evenodd")) {
         return { body, anchor: local };
       }
-      const circlePadSq = (body.shape.radius + PICK_CIRCLE_PAD_PX) ** 2;
+      const circlePadSq = (body.shape.radius + 6) ** 2;
       for (const circle of body.shape.circles) {
         const cx = local.x - circle.x;
         const cy = local.y - circle.y;
@@ -218,7 +143,7 @@ export class PhysicsWorld {
   }
 
   startDrag(body: Body, anchor: Point, pointerId: number, at: Point) {
-    const pin = pinWorld(body, anchor);
+    const pin = this.pinWorld(body, anchor);
     this.drag = {
       body,
       anchor,
@@ -245,22 +170,24 @@ export class PhysicsWorld {
     if (!this.drag || this.drag.pointerId !== pointerId) return false;
     const { body, anchor, trail } = this.drag;
     this.drag = null;
-    const velocity = releaseVelocity(trail);
-    if (velocity && Math.hypot(velocity.pinVx, velocity.pinVy) >= THROW_IDLE_SPEED) {
+
+    const release = this.releaseVelocity(trail);
+    if (release && Math.hypot(release.pinVx, release.pinVy) >= THROW.idleSpeed) {
       const offset = rotate(anchor, Math.cos(body.angle), Math.sin(body.angle));
-      let vx = velocity.pinVx + velocity.spin * offset.y;
-      let vy = velocity.pinVy - velocity.spin * offset.x;
+      let vx = release.pinVx + release.spin * offset.y;
+      let vy = release.pinVy - release.spin * offset.x;
       const speed = Math.hypot(vx, vy);
-      if (speed > MAX_SPEED) {
-        const scale = MAX_SPEED / speed;
+      if (speed > SIM.maxSpeed) {
+        const scale = SIM.maxSpeed / speed;
         vx *= scale;
         vy *= scale;
       }
       body.vx = vx;
       body.vy = vy;
-      body.spin = velocity.spin;
+      body.spin = release.spin;
     }
-    wake(body);
+
+    this.wake(body);
     return true;
   }
 
@@ -300,50 +227,93 @@ export class PhysicsWorld {
       this.drag.from = this.drag.target;
       this.drag.elapsed += dt;
       const { body, anchor, trail, elapsed } = this.drag;
-      const pin = pinWorld(body, anchor);
+      const pin = this.pinWorld(body, anchor);
       trail.push({ pinX: pin.x, pinY: pin.y, angle: body.angle, t: elapsed });
-      const cutoff = elapsed - THROW_HISTORY_S;
+      const cutoff = elapsed - THROW.history;
       while (trail.length > 2 && trail[1].t < cutoff) trail.shift();
     }
   }
 
+  private wake(body: Body) {
+    body.asleep = false;
+    body.stillTime = 0;
+  }
+
+  private maxPointSpeed(body: Body): number {
+    return Math.hypot(body.vx, body.vy) + Math.abs(body.spin) * body.shape.bound;
+  }
+
+  private pinWorld(body: Body, anchor: Point): Point {
+    const offset = rotate(anchor, Math.cos(body.angle), Math.sin(body.angle));
+    return { x: body.x + offset.x, y: body.y + offset.y };
+  }
+
+  private releaseVelocity(
+    trail: readonly MotionSample[],
+  ): { pinVx: number; pinVy: number; spin: number } | null {
+    if (trail.length < 2) return null;
+    const latest = trail[trail.length - 1];
+
+    let endIndex = trail.length - 1;
+    while (endIndex > 0) {
+      const curr = trail[endIndex];
+      const prev = trail[endIndex - 1];
+      if (latest.t - prev.t > THROW.grace) break;
+      const segDt = curr.t - prev.t;
+      if (segDt > 0 && Math.hypot(curr.pinX - prev.pinX, curr.pinY - prev.pinY) / segDt >= THROW.idleSpeed) {
+        break;
+      }
+      endIndex--;
+    }
+
+    const end = trail[endIndex];
+    let startIndex = endIndex;
+    while (startIndex > 0 && trail[startIndex].t > end.t - THROW.window) {
+      startIndex--;
+    }
+    const start = trail[startIndex];
+    const span = end.t - start.t;
+    if (span <= 1e-4) return null;
+
+    return {
+      pinVx: (end.pinX - start.pinX) / span,
+      pinVy: (end.pinY - start.pinY) / span,
+      spin: (end.angle - start.angle) / span,
+    };
+  }
+
   private substepsFor(dt: number): number {
-    let substeps = MIN_SUBSTEPS;
+    let substeps = SIM.minSubsteps;
     for (const body of this.bodies) {
       if (body.asleep) continue;
-      let travel = maxPointSpeed(body) * dt;
+      let travel = this.maxPointSpeed(body) * dt;
       if (this.drag?.body === body) {
         travel = Math.max(
           travel,
           Math.hypot(this.drag.target.x - this.drag.from.x, this.drag.target.y - this.drag.from.y),
         );
       }
-      substeps = Math.max(substeps, Math.ceil(travel / (MAX_SUBSTEP_TRAVEL * body.shape.radius)));
+      substeps = Math.max(substeps, Math.ceil(travel / body.shape.radius));
     }
-    return Math.min(substeps, MAX_SUBSTEPS);
+    return Math.min(substeps, SIM.maxSubsteps);
   }
 
-  /**
-   * Holds the dragged letter by a pin at the grabbed point, moving it toward `target` by the end
-   * of the substep. Capped like any other substep so blocked letters push rather than tunnel.
-   */
   private applyPinConstraint(drag: DragState, dt: number, target: Point) {
     const body = drag.body;
-    wake(body);
+    this.wake(body);
 
     const offset = rotate(drag.anchor, Math.cos(body.angle), Math.sin(body.angle));
     const pinVx = body.vx - body.spin * offset.y;
     const pinVy = body.vy + body.spin * offset.x;
 
-    // Damp swing about the pin while preserving the pin's linear velocity.
-    body.spin /= 1 + dt * (SWING_DAMPING + SWING_DRAG * Math.abs(body.spin));
+    body.spin /= 1 + dt * (SIM.swingDamping + SIM.swingDrag * Math.abs(body.spin));
     body.vx = pinVx + body.spin * offset.y;
     body.vy = pinVy - body.spin * offset.x;
 
     let errX = body.x + offset.x - target.x;
     let errY = body.y + offset.y - target.y;
     const gap = Math.hypot(errX, errY);
-    const maxReach = MAX_SUBSTEP_TRAVEL * body.shape.radius;
+    const maxReach = body.shape.radius;
     if (gap > maxReach) {
       errX *= maxReach / gap;
       errY *= maxReach / gap;
@@ -367,8 +337,8 @@ export class PhysicsWorld {
   private stepSubstep(dt: number, dragTarget: Point | null) {
     for (const body of this.bodies) {
       if (body.asleep) continue;
-      body.vy += GRAVITY * dt;
-      body.spin *= SPIN_KEPT_PER_S ** dt;
+      body.vy += SIM.gravity * dt;
+      body.spin *= SIM.spinKeptPerS ** dt;
     }
 
     if (this.drag && dragTarget) this.applyPinConstraint(this.drag, dt, dragTarget);
@@ -380,27 +350,27 @@ export class PhysicsWorld {
       collectObstacleContacts(body, this.obstacles, dt, contacts);
     }
 
+    const wakeBody = (body: Body) => this.wake(body);
     const canWake = (mover: Body) =>
-      this.drag?.body === mover || maxPointSpeed(mover) > SLEEP_LINEAR_SPEED * 2;
+      this.drag?.body === mover || this.maxPointSpeed(mover) > SIM.sleepSpeed * 2;
     for (let i = 0; i < this.bodies.length; i++) {
       for (let j = i + 1; j < this.bodies.length; j++) {
         const a = this.bodies[i];
         const b = this.bodies[j];
         if (a.asleep && b.asleep) continue;
-        collectPairContacts(a, b, dt, contacts, canWake, wake);
+        collectPairContacts(a, b, dt, contacts, canWake, wakeBody);
       }
     }
 
-    for (let iter = 0; iter < SOLVER_ITERATIONS; iter++) {
+    for (let iter = 0; iter < SIM.iterations; iter++) {
       for (const contact of contacts) solveContact(contact);
     }
 
     for (const body of this.bodies) {
       if (body.asleep) continue;
       const speed = Math.hypot(body.vx, body.vy);
-      // The held letter tracks the cursor at any speed.
-      if (speed > MAX_SPEED && this.drag?.body !== body) {
-        const scale = MAX_SPEED / speed;
+      if (speed > SIM.maxSpeed && this.drag?.body !== body) {
+        const scale = SIM.maxSpeed / speed;
         body.vx *= scale;
         body.vy *= scale;
       }
@@ -408,13 +378,9 @@ export class PhysicsWorld {
       body.y += body.vy * dt;
       body.angle += body.spin * dt;
 
-      if (
-        this.drag?.body !== body &&
-        speed < SLEEP_LINEAR_SPEED &&
-        Math.abs(body.spin) < SLEEP_ANGULAR_SPEED
-      ) {
+      if (this.drag?.body !== body && speed < SIM.sleepSpeed && Math.abs(body.spin) < SIM.sleepSpin) {
         body.stillTime += dt;
-        if (body.stillTime > SLEEP_DELAY_S) {
+        if (body.stillTime > SIM.sleepDelay) {
           body.asleep = true;
           body.vx = 0;
           body.vy = 0;

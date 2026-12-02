@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import opentype from "opentype.js";
-import type { LaserData } from "./data";
+import type { LaserData } from "./sheet";
 import { SIGNATURE_CAP, type DesignPoint } from "./signature";
 
 const SIGNATURE = {

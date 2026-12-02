@@ -1,21 +1,10 @@
-import { cappedDpr, context2d, setShadow, sizeCanvas } from "./canvas";
-import type { LaserData } from "./data";
-import { createCutFx, TRAIL_GLOW_S } from "./fx";
+import { cappedDpr, context2d, setShadow, sizeCanvas, strokePolyline } from "./canvas";
+import { CutEffects } from "./fx";
 import { clamp, easeInOut, lerp, smoothstep, type Point } from "./geometry";
-import { CARRIAGE_H, machineFootprint, paintMachine, parkPosition } from "./machine";
-import { bodyStepFor, createPhysics } from "./physics/index";
-import { layoutSheet, type Piece, type Sheet } from "./sheet";
+import { CARRIAGE_H, machineFootprint, MachineRenderer, parkPosition } from "./machine";
+import { bodyStepFor, Physics } from "./physics/index";
+import { layoutSheet, type LaserData, type Piece, type Sheet } from "./sheet";
 import { planToolpath, type BurnKind, type GlowPoint, type HeadPose, type Toolpath } from "./toolpath";
-
-const RESET_S = 0.9;
-/** Share of the homing reset spent flying letters home; the rest fades shadows and charred edges. */
-const HOME_FLIGHT = 0.8;
-const FX_BLEED_PX = 160;
-const REPLAY_GAP_PX = 10;
-
-const SCORCH_COLOR = "#5a3418";
-const SCORCH_WIDTH: Record<BurnKind, number> = { cut: 7, score: 4.5 };
-const KERF_WIDTH: Record<BurnKind, number> = { cut: 1.1, score: 1.7 };
 
 type Phase =
   | { name: "parked" }
@@ -23,107 +12,184 @@ type Phase =
   | { name: "homing"; startedAt: number | null; from: Point };
 
 interface Job {
-  width: number;
-  height: number;
-  dpr: number;
   sheet: Sheet;
   park: Point;
   bodyStep: number;
   path: Toolpath;
 }
 
-function strokePolyline(
-  ctx: CanvasRenderingContext2D,
-  track: readonly Point[],
-  width: number,
-  color: string,
-) {
-  ctx.lineWidth = width;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(track[0].x, track[0].y);
-  for (let i = 1; i < track.length; i++) ctx.lineTo(track[i].x, track[i].y);
-  ctx.stroke();
+class SheetLayers {
+  private readonly canvases: HTMLCanvasElement[] = [];
+  private readonly under: CanvasRenderingContext2D;
+  private readonly scorch: CanvasRenderingContext2D;
+  private readonly kerf: CanvasRenderingContext2D;
+  private readonly fx: CanvasRenderingContext2D;
+  private readonly effects = new CutEffects();
+  private readonly machine = new MachineRenderer();
+  private readonly fxBleed = 160;
+
+  private width = 0;
+  private height = 0;
+  private dpr = 1;
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly underColor: string,
+  ) {
+    // Prepending in reverse paints back-to-front: under -> scorch -> kerf -> fx.
+    this.fx = this.addLayer("fx");
+    this.kerf = this.addLayer("kerf");
+    this.scorch = this.addLayer("scorch");
+    this.under = this.addLayer("under");
+  }
+
+  resize(width: number, height: number, dpr: number) {
+    this.width = width;
+    this.height = height;
+    this.dpr = dpr;
+    for (const ctx of [this.under, this.scorch, this.kerf]) sizeCanvas(ctx, width, height, dpr);
+    sizeCanvas(this.fx, width, height + this.fxBleed, dpr);
+    this.fx.canvas.style.height = `${height + this.fxBleed}px`;
+  }
+
+  clear() {
+    for (const ctx of [this.under, this.scorch, this.kerf]) ctx.clearRect(0, 0, this.width, this.height);
+    this.root.style.removeProperty("--laser-heal");
+    this.effects.reset();
+  }
+
+  resetEffects() {
+    this.effects.reset();
+  }
+
+  burn(track: readonly Point[], kind: BurnKind) {
+    if (track.length < 2) return;
+    strokePolyline(this.scorch, track, kind === "cut" ? 7 : 4.5, "#5a3418");
+    strokePolyline(this.kerf, track, kind === "cut" ? 1.1 : 1.7, this.underColor);
+  }
+
+  punchHole(piece: Piece) {
+    for (const ctx of [this.scorch, this.kerf]) {
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fill(piece.path, "evenodd");
+      ctx.restore();
+    }
+    this.under.save();
+    this.under.clip(piece.path, "evenodd");
+    this.under.fillStyle = this.underColor;
+    this.under.fillRect(0, 0, this.width, this.height);
+    setShadow(this.under, this.dpr, "rgba(0,0,0,0.55)", 7, 1.5, 3);
+
+    const ring = new Path2D();
+    ring.rect(-this.width, -this.height, this.width * 3, this.height * 3);
+    ring.addPath(piece.path);
+    this.under.fillStyle = "#000";
+    this.under.fill(ring, "evenodd");
+    this.under.restore();
+  }
+
+  paintIdle(pose: HeadPose) {
+    this.fx.clearRect(0, 0, this.width, this.height + this.fxBleed);
+    this.machine.paint(this.fx, pose, this.width, this.dpr);
+  }
+
+  paintActive(pose: HeadPose, trails: readonly (readonly GlowPoint[])[], time: number, dt: number) {
+    this.fx.clearRect(0, 0, this.width, this.height + this.fxBleed);
+    this.effects.render(this.fx, this.dpr, pose, trails, time, dt);
+    this.machine.paint(this.fx, pose, this.width, this.dpr);
+  }
+
+  remove() {
+    for (const el of this.canvases) el.remove();
+  }
+
+  private addLayer(name: string): CanvasRenderingContext2D {
+    const canvas = document.createElement("canvas");
+    canvas.className = `laser-layer laser-${name}`;
+    canvas.setAttribute("aria-hidden", "true");
+    this.canvases.push(canvas);
+    this.root.prepend(canvas);
+    return context2d(canvas);
+  }
 }
 
-/** Starts the cut, and returns a function that removes everything it added to the page. */
-export function initLaser(root: HTMLElement): (() => void) | undefined {
-  const json = root.querySelector<HTMLScriptElement>("[data-laser-json]");
-  const maybeSlot = root.querySelector<HTMLElement>("[data-laser-slot]");
-  if (!json || !maybeSlot) return;
-  const slotEl = maybeSlot;
-  const data: LaserData = JSON.parse(json.textContent ?? "");
+class LaserAnimation {
+  private readonly lifetime = new AbortController();
+  private readonly layers: SheetLayers;
+  private readonly physicsCanvas: HTMLCanvasElement;
+  private readonly physics: Physics;
+  private readonly replayButton: HTMLButtonElement | null;
+  private readonly resizeObserver: ResizeObserver;
+  private readonly slow: number;
+  private readonly reducedMotion: boolean;
 
-  const lifetime = new AbortController();
-  const { signal } = lifetime;
-  const canvases: HTMLCanvasElement[] = [];
+  private job: Job;
+  private phase: Phase = { name: "parked" };
+  private headPose: HeadPose;
+  private frameId = 0;
+  private physicsDue = false;
+  private lastWidth: number;
 
-  const createCanvas = (className: string) => {
-    const el = document.createElement("canvas");
-    el.className = className;
-    el.setAttribute("aria-hidden", "true");
-    canvases.push(el);
-    return el;
-  };
-  const createLayer = (name: string) => {
-    const el = createCanvas(`laser-layer laser-${name}`);
-    root.prepend(el);
-    return context2d(el);
-  };
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly slot: HTMLElement,
+    private readonly data: LaserData,
+  ) {
+    const style = getComputedStyle(root);
+    const underColor = style.getPropertyValue("--under").trim() || "#1f1c19";
+    const woodColor = style.getPropertyValue("--wood").trim() || "#f0e5d1";
 
-  // Prepending in reverse paints back-to-front: under -> scorch -> kerf -> fx.
-  const fxCtx = createLayer("fx");
-  const kerfCtx = createLayer("kerf");
-  const scorchCtx = createLayer("scorch");
-  const underCtx = createLayer("under");
-  const cutFx = createCutFx();
-  const replayButton = root.querySelector<HTMLButtonElement>("[data-laser-replay]");
+    this.layers = new SheetLayers(root, underColor);
+    this.replayButton = root.querySelector<HTMLButtonElement>("[data-laser-replay]");
 
-  // One animation frame drives both physics and the cut/homing timeline, physics first.
-  let frameId = 0;
-  let physicsDue = false;
-  const requestFrame = () => {
-    if (!frameId) frameId = requestAnimationFrame(tick);
-  };
+    this.physicsCanvas = document.createElement("canvas");
+    this.physicsCanvas.className = "laser-physics";
+    this.physicsCanvas.setAttribute("aria-hidden", "true");
+    document.body.append(this.physicsCanvas);
 
-  const style = getComputedStyle(root);
-  const underColor = style.getPropertyValue("--under").trim() || "#1f1c19";
-  const woodColor = style.getPropertyValue("--wood").trim() || "#f0e5d1";
+    const { signal } = this.lifetime;
+    this.physics = new Physics({
+      ctx: context2d(this.physicsCanvas),
+      colors: { fill: woodColor, edge: "rgba(52,30,14,0.85)" },
+      requestFrame: () => {
+        this.physicsDue = true;
+        this.requestFrame();
+      },
+      signal,
+    });
 
-  const physicsCanvas = createCanvas("laser-physics");
-  document.body.append(physicsCanvas);
-  const physics = createPhysics({
-    ctx: context2d(physicsCanvas),
-    colors: { fill: woodColor, edge: "rgba(52,30,14,0.85)" },
-    requestFrame: () => {
-      physicsDue = true;
-      requestFrame();
-    },
-    signal,
-  });
+    this.slow = Number(new URLSearchParams(window.location.search).get("slow")) || 1;
+    this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.job = this.computeJob();
+    this.headPose = { at: this.job.park, firing: false };
+    this.lastWidth = root.getBoundingClientRect().width;
 
-  const slow = Number(new URLSearchParams(location.search).get("slow")) || 1;
-  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.resizeObserver = new ResizeObserver(() => this.onResize());
+    this.resizeObserver.observe(root);
+    window.addEventListener("scroll", () => this.syncObstacles(), { passive: true, signal });
+    this.replayButton?.addEventListener("click", () => this.replay(), { signal });
 
-  function computeJob(): Job {
-    const header = root.getBoundingClientRect();
-    const slotRect = slotEl.getBoundingClientRect();
-    const width = header.width;
-    const height = header.height;
-    const dpr = cappedDpr();
+    this.play();
+  }
 
-    for (const ctx of [underCtx, scorchCtx, kerfCtx]) sizeCanvas(ctx, width, height, dpr);
-    sizeCanvas(fxCtx, width, height + FX_BLEED_PX, dpr);
-    fxCtx.canvas.style.height = `${height + FX_BLEED_PX}px`;
+  destroy() {
+    this.physics.clear();
+    this.lifetime.abort();
+    this.resizeObserver.disconnect();
+    cancelAnimationFrame(this.frameId);
+    this.layers.remove();
+    this.physicsCanvas.remove();
+  }
 
-    const sheet = layoutSheet(data, header, slotRect);
+  private computeJob(): Job {
+    const header = this.root.getBoundingClientRect();
+    const slotRect = this.slot.getBoundingClientRect();
+    this.layers.resize(header.width, header.height, cappedDpr());
+
+    const sheet = layoutSheet(this.data, header, slotRect);
     const park = parkPosition(header, slotRect);
     return {
-      width,
-      height,
-      dpr,
       sheet,
       park,
       bodyStep: bodyStepFor(slotRect.height),
@@ -131,196 +197,149 @@ export function initLaser(root: HTMLElement): (() => void) | undefined {
     };
   }
 
-  let job = computeJob();
-  let phase: Phase = { name: "parked" };
-  let headPose: HeadPose = { at: job.park, firing: false };
-
-  function paintIdleHead(at: Point) {
-    headPose = { at, firing: false };
-    fxCtx.clearRect(0, 0, job.width, job.height + FX_BLEED_PX);
-    paintMachine(fxCtx, headPose, job.width, job.dpr);
-  }
-
-  function paintActiveOverlay(
-    pose: HeadPose,
-    trails: readonly (readonly GlowPoint[])[],
-    time: number,
-    dt: number,
-  ) {
-    headPose = pose;
-    fxCtx.clearRect(0, 0, job.width, job.height + FX_BLEED_PX);
-    cutFx.render(fxCtx, job.dpr, pose, trails, time, dt);
-    paintMachine(fxCtx, pose, job.width, job.dpr);
-  }
-
-  function burnTrack(track: readonly Point[], kind: BurnKind) {
-    if (track.length < 2) return;
-    strokePolyline(scorchCtx, track, SCORCH_WIDTH[kind], SCORCH_COLOR);
-    strokePolyline(kerfCtx, track, KERF_WIDTH[kind], underColor);
-  }
-
-  function punchHole(piece: Piece) {
-    const { width, height, dpr } = job;
-    for (const ctx of [scorchCtx, kerfCtx]) {
-      ctx.save();
-      ctx.globalCompositeOperation = "destination-out";
-      ctx.fill(piece.path, "evenodd");
-      ctx.restore();
-    }
-    underCtx.save();
-    underCtx.clip(piece.path, "evenodd");
-    underCtx.fillStyle = underColor;
-    underCtx.fillRect(0, 0, width, height);
-    setShadow(underCtx, dpr, "rgba(0,0,0,0.55)", 7, 1.5, 3);
-    // Filling a ring around the hole casts its shadow inward, clipped to the hole.
-    const ring = new Path2D();
-    ring.rect(-width, -height, width * 3, height * 3);
-    ring.addPath(piece.path);
-    underCtx.fillStyle = "#000";
-    underCtx.fill(ring, "evenodd");
-    underCtx.restore();
-  }
-
-  function clearSheet() {
-    for (const ctx of [underCtx, scorchCtx, kerfCtx]) ctx.clearRect(0, 0, job.width, job.height);
-    root.style.removeProperty("--laser-heal");
-    cutFx.reset();
-  }
-
-  const viewportOrigin = (): Point => {
-    const header = root.getBoundingClientRect();
+  private viewportOrigin(): Point {
+    const header = this.root.getBoundingClientRect();
     return { x: header.left, y: header.top };
-  };
+  }
 
-  // Only the parked machine is solid; while working it moves above the sheet.
-  function syncObstacles() {
-    if (phase.name !== "parked") {
-      physics.setObstacles([]);
+  private syncObstacles() {
+    if (this.phase.name !== "parked") {
+      this.physics.setObstacles([]);
       return;
     }
-    const header = root.getBoundingClientRect();
-    physics.setObstacles(
-      machineFootprint({ x: headPose.at.x + header.left, y: headPose.at.y + header.top }, header.right),
+    const header = this.root.getBoundingClientRect();
+    this.physics.setObstacles(
+      machineFootprint(
+        { x: this.headPose.at.x + header.left, y: this.headPose.at.y + header.top },
+        header.right,
+      ),
     );
   }
 
-  function setPhase(next: Phase) {
-    phase = next;
-    syncObstacles();
-    if (next.name !== "parked") requestFrame();
+  private setPhase(next: Phase) {
+    this.phase = next;
+    this.syncObstacles();
+    if (next.name !== "parked") this.requestFrame();
   }
 
-  function park() {
-    cutFx.reset();
-    paintIdleHead(job.park);
-    setPhase({ name: "parked" });
-    if (replayButton) {
-      replayButton.style.left = `${job.park.x}px`;
-      replayButton.style.top = `${job.park.y + CARRIAGE_H / 2 + REPLAY_GAP_PX}px`;
-      replayButton.classList.add("is-shown");
-    }
+  private requestFrame() {
+    if (!this.frameId) this.frameId = requestAnimationFrame((now) => this.tick(now));
   }
 
-  function renderFinished() {
-    clearSheet();
-    for (const glyph of job.sheet.glyphs) {
-      for (const hole of glyph.holes) burnTrack([...hole.points, hole.points[0]], "cut");
-      for (const piece of glyph.pieces) burnTrack([...piece.outline.points, piece.outline.points[0]], "cut");
-    }
-    burnTrack(job.sheet.signature, "score");
-    job.sheet.pieces.forEach(punchHole);
-    park();
+  private paintIdle(at: Point) {
+    this.headPose = { at, firing: false };
+    this.layers.paintIdle(this.headPose);
   }
 
-  function play() {
-    job = computeJob();
-    clearSheet();
-    if (reducedMotion) {
-      renderFinished();
+  private play() {
+    this.job = this.computeJob();
+    this.layers.clear();
+    if (this.reducedMotion) {
+      this.renderFinished();
       return;
     }
-    paintIdleHead(job.path.start);
-    setPhase({ name: "cutting", startedAt: null, lastT: 0 });
+    this.paintIdle(this.job.path.start);
+    this.setPhase({ name: "cutting", startedAt: null, lastT: 0 });
   }
 
-  function replay() {
-    if (phase.name === "homing") return;
-    if (reducedMotion) {
-      play();
+  private replay() {
+    if (this.phase.name === "homing") return;
+    if (this.reducedMotion) {
+      this.play();
       return;
     }
-    cutFx.reset();
-    physics.beginHoming();
-    setPhase({ name: "homing", startedAt: null, from: headPose.at });
+    this.layers.resetEffects();
+    this.physics.beginHoming();
+    this.setPhase({ name: "homing", startedAt: null, from: this.headPose.at });
   }
 
-  function cutFrame(now: number) {
-    if (phase.name !== "cutting") return;
-    phase.startedAt ??= now;
-    const t = Math.max(0, (now - phase.startedAt) / 1000 / slow);
-    const prevT = phase.lastT;
-    phase.lastT = t;
+  private park() {
+    this.layers.resetEffects();
+    this.paintIdle(this.job.park);
+    this.setPhase({ name: "parked" });
+    if (this.replayButton) {
+      this.replayButton.style.left = `${this.job.park.x}px`;
+      this.replayButton.style.top = `${this.job.park.y + CARRIAGE_H / 2 + 10}px`;
+      this.replayButton.classList.add("is-shown");
+    }
+  }
 
-    const step = job.path.step(prevT, t, TRAIL_GLOW_S);
-    for (const stroke of step.burned) burnTrack(stroke.points, stroke.kind);
+  private renderFinished() {
+    this.layers.clear();
+    for (const glyph of this.job.sheet.glyphs) {
+      for (const hole of glyph.holes) this.layers.burn([...hole.points, hole.points[0]], "cut");
+      for (const piece of glyph.pieces) {
+        this.layers.burn([...piece.outline.points, piece.outline.points[0]], "cut");
+      }
+    }
+    this.layers.burn(this.job.sheet.signature, "score");
+    for (const piece of this.job.sheet.pieces) this.layers.punchHole(piece);
+    this.park();
+  }
+
+  private tick(now: number) {
+    this.frameId = 0;
+    if (this.physicsDue) {
+      this.physicsDue = false;
+      this.physics.frame(now);
+    }
+    if (this.phase.name === "cutting") this.cutFrame(now);
+    else if (this.phase.name === "homing") this.homeFrame(now);
+  }
+
+  private cutFrame(now: number) {
+    if (this.phase.name !== "cutting") return;
+    this.phase.startedAt ??= now;
+    const t = Math.max(0, (now - this.phase.startedAt) / 1000 / this.slow);
+    const prevT = this.phase.lastT;
+    this.phase.lastT = t;
+
+    const step = this.job.path.step(prevT, t, 0.16);
+    for (const stroke of step.burned) this.layers.burn(stroke.points, stroke.kind);
     for (const piece of step.freed) {
-      punchHole(piece);
-      physics.add(piece, viewportOrigin(), job.bodyStep);
+      this.layers.punchHole(piece);
+      this.physics.add(piece, this.viewportOrigin(), this.job.bodyStep);
     }
 
-    paintActiveOverlay(step.pose, step.trails, t, Math.max(0, t - prevT));
-    if (t < job.path.duration) requestFrame();
-    else park();
+    this.headPose = step.pose;
+    this.layers.paintActive(step.pose, step.trails, t, Math.max(0, t - prevT));
+    if (t < this.job.path.duration) this.requestFrame();
+    else this.park();
   }
 
-  function homeFrame(now: number) {
-    if (phase.name !== "homing") return;
-    phase.startedAt ??= now;
-    const progress = clamp((now - phase.startedAt) / 1000 / slow / RESET_S, 0, 1);
-    root.style.setProperty("--laser-heal", String(1 - smoothstep(HOME_FLIGHT, 1, progress)));
-    paintIdleHead(lerp(phase.from, job.path.start, easeInOut(progress)));
+  private homeFrame(now: number) {
+    if (this.phase.name !== "homing") return;
+    this.phase.startedAt ??= now;
+    const resetDuration = 0.9;
+    const homeFlight = 0.8;
+    const progress = clamp((now - this.phase.startedAt) / 1000 / this.slow / resetDuration, 0, 1);
+
+    this.root.style.setProperty("--laser-heal", String(1 - smoothstep(homeFlight, 1, progress)));
+    this.paintIdle(lerp(this.phase.from, this.job.path.start, easeInOut(progress)));
 
     if (progress < 1) {
-      physics.renderHoming(progress, HOME_FLIGHT, viewportOrigin());
-      requestFrame();
+      this.physics.renderHoming(progress, homeFlight, this.viewportOrigin());
+      this.requestFrame();
     } else {
-      physics.clear();
-      play();
+      this.physics.clear();
+      this.play();
     }
   }
 
-  function tick(now: number) {
-    frameId = 0;
-    if (physicsDue) {
-      physicsDue = false;
-      physics.frame(now);
-    }
-    if (phase.name === "cutting") cutFrame(now);
-    else if (phase.name === "homing") homeFrame(now);
+  private onResize() {
+    const width = this.root.getBoundingClientRect().width;
+    if (Math.abs(width - this.lastWidth) < 1) return;
+    this.lastWidth = width;
+    this.physics.clear();
+    this.job = this.computeJob();
+    this.renderFinished();
   }
+}
 
-  let lastWidth = root.getBoundingClientRect().width;
-  const resizeObserver = new ResizeObserver(() => {
-    const width = root.getBoundingClientRect().width;
-    if (Math.abs(width - lastWidth) < 1) return;
-    lastWidth = width;
-    physics.clear();
-    job = computeJob();
-    renderFinished();
-  });
-  resizeObserver.observe(root);
-
-  // The machine scrolls with the page, while fallen letters live in viewport coordinates.
-  addEventListener("scroll", syncObstacles, { passive: true, signal });
-  replayButton?.addEventListener("click", replay, { signal });
-
-  play();
-
-  return () => {
-    physics.clear();
-    lifetime.abort();
-    resizeObserver.disconnect();
-    cancelAnimationFrame(frameId);
-    for (const el of canvases) el.remove();
-  };
+export function initLaser(root: HTMLElement): (() => void) | undefined {
+  const json = root.querySelector<HTMLScriptElement>("[data-laser-json]");
+  const slot = root.querySelector<HTMLElement>("[data-laser-slot]");
+  if (!json || !slot) return;
+  const animation = new LaserAnimation(root, slot, JSON.parse(json.textContent ?? ""));
+  return () => animation.destroy();
 }

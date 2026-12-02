@@ -1,5 +1,13 @@
-import type { LaserData } from "./data";
 import { boundsOf, dist, pointInPolygon, type Point, type Rect } from "./geometry";
+
+/** Build-time artwork embedded in the page for the browser (font units, ink box at the origin). */
+export interface LaserData {
+  w: number;
+  h: number;
+  glyphs: string[][];
+  /** Flat polyline, `[x0, y0, x1, y1, ...]`. */
+  sig: number[];
+}
 
 /** A closed contour, sampled evenly in header px. The first point is not repeated at the end. */
 export interface Outline {

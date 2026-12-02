@@ -83,7 +83,7 @@ async function physicsSuite({ trials, seed }) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const data = JSON.parse(doc.querySelector("[data-laser-json]")?.textContent ?? "");
   const { layoutSheet } = await import("/src/laser/sheet.ts");
-  const { bodyStepFor, createPhysics } = await import("/src/laser/physics/index.ts");
+  const { bodyStepFor, Physics } = await import("/src/laser/physics/index.ts");
 
   let state = seed | 0;
   Math.random = () => {
@@ -122,7 +122,7 @@ async function physicsSuite({ trials, seed }) {
     const ctx = document.createElement("canvas").getContext("2d");
     const lifetime = new AbortController();
     let due = false;
-    const physics = createPhysics({
+    const physics = new Physics({
       ctx,
       colors: { fill: "#000", edge: "#000" },
       requestFrame: () => {

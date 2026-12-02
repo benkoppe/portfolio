@@ -1,7 +1,7 @@
-export const DPR_CAP = 2;
+import type { Point } from "./geometry";
 
-export function cappedDpr(cap = DPR_CAP): number {
-  return Math.min(cap, window.devicePixelRatio || 1);
+export function cappedDpr(): number {
+  return Math.min(2, window.devicePixelRatio || 1);
 }
 
 export function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
@@ -16,10 +16,6 @@ export function sizeCanvas(ctx: CanvasRenderingContext2D, width: number, height:
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
-/**
- * Sets a Canvas 2D shadow in CSS px. Shadow blur and offsets are unaffected by the CTM, so they
- * must be scaled by `dpr` to stay consistent across 1x and Retina displays.
- */
 export function setShadow(
   ctx: CanvasRenderingContext2D,
   dpr: number,
@@ -39,4 +35,39 @@ export function clearShadow(ctx: CanvasRenderingContext2D) {
   ctx.shadowBlur = 0;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 0;
+}
+
+export function fillCircle(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number) {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function strokeArc(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  start = 0,
+  end = Math.PI * 2,
+) {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, start, end);
+  ctx.stroke();
+}
+
+export function strokePolyline(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Point[],
+  width: number,
+  color: string,
+) {
+  ctx.lineWidth = width;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+  ctx.stroke();
 }
