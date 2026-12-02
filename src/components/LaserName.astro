@@ -21,12 +21,17 @@ const UNITS = 1000;
 const glyphPaths = parsed.getPaths(name, 0, 0, UNITS, { kerning: true });
 
 // Overall bounds, so the layout box hugs the ink.
-let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+let minX = Infinity,
+  minY = Infinity,
+  maxX = -Infinity,
+  maxY = -Infinity;
 for (const p of glyphPaths) {
   const b = p.getBoundingBox();
   if (b.isEmpty()) continue;
-  minX = Math.min(minX, b.x1); minY = Math.min(minY, b.y1);
-  maxX = Math.max(maxX, b.x2); maxY = Math.max(maxY, b.y2);
+  minX = Math.min(minX, b.x1);
+  minY = Math.min(minY, b.y1);
+  maxX = Math.max(maxX, b.x2);
+  maxY = Math.max(maxY, b.y2);
 }
 
 const r = (n: number) => Math.round(n * 10) / 10;

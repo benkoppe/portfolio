@@ -14,23 +14,34 @@ const name = "Ben";
     <meta name="description" content={`${name}'s personal website.`} />
     <meta name="color-scheme" content="light" />
     <meta name="darkreader-lock" />
-    <script is:inline>document.documentElement.classList.add("js")</script>
+    <script is:inline>
+      document.documentElement.classList.add("js");
+    </script>
   </head>
   <body>
     <LaserName name={name} />
 
     <main class="col">
       <p class="lede">
-        I'm a software developer. This is placeholder copy: a sentence or two about what you do,
-        what you're interested in, and where to find you.
+        I'm a software developer. This is placeholder copy: a sentence or two about what you do, what you're
+        interested in, and where to find you.
       </p>
 
       <section>
         <h2>Writing</h2>
         <ul class="list">
-          <li><a href="#">A post title goes here</a><span>2026</span></li>
-          <li><a href="#">Another post about something interesting</a><span>2026</span></li>
-          <li><a href="#">An older post</a><span>2025</span></li>
+          <li>
+            <a href="#">A post title goes here</a>
+            <span>2026</span>
+          </li>
+          <li>
+            <a href="#">Another post about something interesting</a>
+            <span>2026</span>
+          </li>
+          <li>
+            <a href="#">An older post</a>
+            <span>2025</span>
+          </li>
         </ul>
       </section>
 
@@ -44,7 +55,9 @@ const name = "Ben";
       </section>
 
       <footer>
-        <button type="button" class="replay" data-laser-replay>Replay the cut</button>
+        <button type="button" class="replay" data-laser-replay>
+          Replay the cut
+        </button>
       </footer>
     </main>
   </body>

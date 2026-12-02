@@ -84,7 +84,8 @@ const DPR_CAP = 2;
 const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 /** Eases out with a small overshoot, then settles. */
 const easeOutBack = (x: number) => {
-  const c1 = 1.25, c3 = c1 + 1;
+  const c1 = 1.25,
+    c3 = c1 + 1;
   return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -97,7 +98,8 @@ const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 function pointInPoly(p: Pt, poly: Pt[]) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i], b = poly[j];
+    const a = poly[i],
+      b = poly[j];
     if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;
@@ -148,7 +150,9 @@ export function initLaser(root: HTMLElement) {
   const sampler = document.createElementNS("http://www.w3.org/2000/svg", "path");
   svg.appendChild(sampler);
 
-  let W = 0, H = 0, dpr = 1;
+  let W = 0,
+    H = 0,
+    dpr = 1;
   let contours: Contour[] = [];
   let piecesList: Piece[] = [];
   let segs: Seg[] = [];
@@ -219,7 +223,8 @@ export function initLaser(root: HTMLElement) {
         const path = new Path2D();
         path.addPath(outer.path);
         holes.forEach((h) => path.addPath(h.path));
-        const xs = outer.pts.map((p) => p.x), ys = outer.pts.map((p) => p.y);
+        const xs = outer.pts.map((p) => p.x),
+          ys = outer.pts.map((p) => p.y);
         return {
           outer,
           holes,
@@ -261,11 +266,13 @@ export function initLaser(root: HTMLElement) {
       for (const group of groups) {
         const left = [...group];
         while (left.length) {
-          let best = 0, bestI = 0, bestD = Infinity;
+          let best = 0,
+            bestI = 0,
+            bestD = Infinity;
           left.forEach((c, ci) => {
             for (let i = 0; i < c.pts.length; i += 3) {
               const d = dist(pos, c.pts[i]);
-              if (d < bestD) (bestD = d), (best = ci), (bestI = i);
+              if (d < bestD) ((bestD = d), (best = ci), (bestI = i));
             }
           });
           const c = left.splice(best, 1)[0];
@@ -275,9 +282,16 @@ export function initLaser(root: HTMLElement) {
           const times = [0];
           const n = pts.length - 1;
           for (let i = 1; i < pts.length; i++) {
-            const a = pts[(i - 3 + n) % n], b = pts[i % n], cc = pts[(i + 3) % n];
-            const v1x = b.x - a.x, v1y = b.y - a.y, v2x = cc.x - b.x, v2y = cc.y - b.y;
-            const ang = Math.acos(clamp((v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y) || 1), -1, 1));
+            const a = pts[(i - 3 + n) % n],
+              b = pts[i % n],
+              cc = pts[(i + 3) % n];
+            const v1x = b.x - a.x,
+              v1y = b.y - a.y,
+              v2x = cc.x - b.x,
+              v2y = cc.y - b.y;
+            const ang = Math.acos(
+              clamp((v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y) || 1), -1, 1),
+            );
             const f = 1 - 0.72 * smoothstep(0.2, 1.7, ang); // slow into corners
             times.push(times[i - 1] + dist(pts[i - 1], pts[i]) / f);
           }
@@ -324,7 +338,8 @@ export function initLaser(root: HTMLElement) {
   function cutPointAt(seg: Extract<Seg, { kind: "cut" }>, lt: number): { p: Pt; i: number } {
     const { times, pts } = seg;
     lt = clamp(lt, 0, seg.dur);
-    let lo = 0, hi = times.length - 1;
+    let lo = 0,
+      hi = times.length - 1;
     while (hi - lo > 1) {
       const mid = (lo + hi) >> 1;
       if (times[mid] <= lt) lo = mid;
@@ -332,7 +347,8 @@ export function initLaser(root: HTMLElement) {
     }
     const span = times[hi] - times[lo] || 1;
     const f = clamp((lt - times[lo]) / span, 0, 1);
-    const a = pts[lo], b = pts[hi];
+    const a = pts[lo],
+      b = pts[hi];
     return { p: { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }, i: lo };
   }
 
@@ -401,7 +417,11 @@ export function initLaser(root: HTMLElement) {
         const lt = clamp(t - s.t0, 0, s.dur);
         if (s.kind === "travel") {
           const e = s.ease(lt / s.dur);
-          return { p: { x: s.a.x + (s.b.x - s.a.x) * e, y: s.a.y + (s.b.y - s.a.y) * e }, on: false, pierce: 0 };
+          return {
+            p: { x: s.a.x + (s.b.x - s.a.x) * e, y: s.a.y + (s.b.y - s.a.y) * e },
+            on: false,
+            pierce: 0,
+          };
         }
         if (s.kind === "dwell") return { p: s.p, on: true, pierce: 1 - lt / s.dur };
         return { p: cutPointAt(s, lt).p, on: true, pierce: 0, seg: s };
@@ -459,10 +479,28 @@ export function initLaser(root: HTMLElement) {
       for (let i = 0; i < n; i++) {
         const ang = Math.random() * Math.PI * 2;
         const sp = 40 + Math.random() * 160;
-        particles.push({ x: p.x, y: p.y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, born: t, life: 0.06 + Math.random() * 0.16, kind: "spark", r: 0 });
+        particles.push({
+          x: p.x,
+          y: p.y,
+          vx: Math.cos(ang) * sp,
+          vy: Math.sin(ang) * sp,
+          born: t,
+          life: 0.06 + Math.random() * 0.16,
+          kind: "spark",
+          r: 0,
+        });
       }
       if (Math.random() < 30 * dt) {
-        particles.push({ x: p.x, y: p.y, vx: 30 + Math.random() * 25, vy: -10 - Math.random() * 30, born: t, life: 0.5 + Math.random() * 0.5, kind: "smoke", r: 2 + Math.random() * 3 });
+        particles.push({
+          x: p.x,
+          y: p.y,
+          vx: 30 + Math.random() * 25,
+          vy: -10 - Math.random() * 30,
+          born: t,
+          life: 0.5 + Math.random() * 0.5,
+          kind: "smoke",
+          r: 2 + Math.random() * 3,
+        });
       }
     }
 
@@ -584,7 +622,12 @@ export function initLaser(root: HTMLElement) {
     const sc = machineScale();
     const rail = (RAIL_W / 2) * sc;
     physics.setObstacles([
-      { x0: p.x - CARRIAGE_L * sc, y0: p.y - (CARRIAGE_H / 2) * sc, x1: p.x + CARRIAGE_R * sc, y1: p.y + (CARRIAGE_H / 2) * sc },
+      {
+        x0: p.x - CARRIAGE_L * sc,
+        y0: p.y - (CARRIAGE_H / 2) * sc,
+        x1: p.x + CARRIAGE_R * sc,
+        y1: p.y + (CARRIAGE_H / 2) * sc,
+      },
       // The rails run on forever (up and to the right), so the whole quadrant they enclose
       // is unreachable: one solid region from the vertical rail rightwards, from the
       // horizontal rail upwards without limit. Nothing can be thrown over into the corner,
@@ -625,8 +668,10 @@ export function initLaser(root: HTMLElement) {
     drawRail(p, 0, (W - p.x + 60) / sc); // horizontal arm, out to the right
 
     // ── Carriage plate riding on the gantry, with a nameplate section ──
-    const cw = CARRIAGE_L + CARRIAGE_R, ch = CARRIAGE_H;
-    const cx = p.x - CARRIAGE_L, cy = p.y - ch / 2;
+    const cw = CARRIAGE_L + CARRIAGE_R,
+      ch = CARRIAGE_H;
+    const cx = p.x - CARRIAGE_L,
+      cy = p.y - ch / 2;
     fx.save();
     liftShadow(0.28, 14, 7, 11);
     fx.fillStyle = "#dddbd6";
@@ -684,7 +729,8 @@ export function initLaser(root: HTMLElement) {
     fx.font = '600 4.3px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
     fx.textAlign = "center";
     fx.textBaseline = "middle";
-    if ("letterSpacing" in fx) (fx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0.35px";
+    if ("letterSpacing" in fx)
+      (fx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0.35px";
     fx.fillStyle = "rgba(255,255,255,0.7)"; // lit lower edge of the engraving
     fx.fillText(LABEL, p.x, ty + 0.4);
     fx.fillStyle = "rgba(40,36,32,0.75)";
@@ -760,7 +806,7 @@ export function initLaser(root: HTMLElement) {
 
   // ── Loop ────────────────────────────────────────────────────────────────
   function frame(now: number) {
-    const t = ((now - start) / 1000) / slow;
+    const t = (now - start) / 1000 / slow;
     const dt = Math.max(0, t - lastT);
     lastT = t;
 
@@ -856,7 +902,12 @@ export function initLaser(root: HTMLElement) {
       const heal = 1 - smoothstep(HOME_FLIGHT, 1, a);
       underC.style.opacity = kerfC.style.opacity = String(heal);
       scorchC.style.opacity = String(SCORCH_OPACITY * heal);
-      drawMachine({ x: from.x + (startA.x - from.x) * e, y: from.y + (startA.y - from.y) * e }, false, 0, fromLift * (1 - e));
+      drawMachine(
+        { x: from.x + (startA.x - from.x) * e, y: from.y + (startA.y - from.y) * e },
+        false,
+        0,
+        fromLift * (1 - e),
+      );
       if (a < 1) raf = requestAnimationFrame(step);
       else {
         physics.clear();
