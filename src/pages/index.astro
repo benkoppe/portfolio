@@ -1,4 +1,9 @@
 ---
+import type { ImageMetadata } from "astro";
+import { Image } from "astro:assets";
+import beartrakIcon from "../assets/projects/beartrak.png";
+import blinkIcon from "../assets/projects/blink.png";
+import nixsearchIcon from "../assets/projects/nixsearch.png";
 import LaserName from "../components/LaserName.astro";
 import { KOPPE } from "../laser/signature";
 import "../styles/global.css";
@@ -11,6 +16,34 @@ const links = {
   linkedin: "https://linkedin.com/in/koppeben",
   github: "https://github.com/benkoppe",
 } as const;
+
+interface Project {
+  title: string;
+  description: string;
+  href: string;
+  icon: ImageMetadata;
+}
+
+const projects: Project[] = [
+  {
+    title: "Blink",
+    description: "Instant space switching for macOS",
+    href: "https://blink.thekoppe.com",
+    icon: blinkIcon,
+  },
+  {
+    title: "nixsearch",
+    description: "Fast, no-nonsense Nix search engine",
+    href: "https://nixsearch.thekoppe.com",
+    icon: nixsearchIcon,
+  },
+  {
+    title: "BearTrak",
+    description: "Live dining, transit, gym, and library data for Cornell",
+    href: "https://apps.apple.com/us/app/beartrak-for-cornell/id6737151761",
+    icon: beartrakIcon,
+  },
+];
 
 interface Post {
   title: string;
@@ -89,6 +122,23 @@ const socials = [
           </li>
         ))}
       </ul>
+
+      <section>
+        <h2>Projects</h2>
+        <ul class="projects">
+          {projects.map(({ title, description, href, icon }) => (
+            <li>
+              <a class="project" href={href}>
+                <Image class="project-icon" src={icon} alt="" width={88} />
+                <span class="project-text">
+                  <span class="project-title">{title}</span>
+                  <span class="project-description">{description}</span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {posts.length > 0 && (
         <section>

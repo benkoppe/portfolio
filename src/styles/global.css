@@ -115,6 +115,51 @@ a:hover {
   fill: currentColor;
 }
 
+.projects {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.project {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 0 -0.75rem;
+  padding: 0 0.75rem;
+  border-radius: 0.875rem;
+  text-decoration: none;
+  transition: background-color 0.15s;
+}
+.project:hover,
+.project:focus-visible {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.project-icon {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 22.5%;
+}
+.project-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--rule);
+  line-height: 1.4;
+}
+.projects li:first-child .project-text,
+.project:hover .project-text,
+.projects li:has(.project:hover) + li .project-text {
+  border-top-color: transparent;
+}
+.project-title {
+  font-weight: 500;
+}
+.project-description {
+  color: var(--muted);
+}
+
 .laser-physics {
   position: fixed;
   inset: 0;
