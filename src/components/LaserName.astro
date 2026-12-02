@@ -1,98 +1,28 @@
 ---
 /**
- * Renders a name that gets laser-cut out of the page.
- * The font is parsed here at build time; only the glyph outlines
- * (a few KB of SVG path data) are shipped to the browser.
+ * The name, laser-cut out of the page and signed. The artwork is built here at build time;
+ * only its outlines and the signature stroke ship to the browser.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import opentype from "opentype.js";
-import { SIGNATURE_CAP } from "./signature";
+import { cutArtwork } from "../laser/artwork";
 
 interface Props {
   name: string;
   font?: string;
-  /**
-   * A signature cut beside the name as one continuous line: a polyline in design units
-   * (baseline at y = 0, cap height SIGNATURE_CAP), e.g. KOPPE from ./signature.
-   */
+  /** Cut beside the name in one continuous line, e.g. KOPPE from ../laser/signature. */
   signature?: [number, number][];
 }
 
 const { name, font = "src/assets/fonts/DMSerifDisplay-Regular.ttf", signature } = Astro.props;
-
-const buf = readFileSync(resolve(process.cwd(), font));
-const parsed = opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-const UNITS = 1000;
-const glyphPaths = parsed.getPaths(name, 0, 0, UNITS, { kerning: true });
-
-// Overall bounds, so the layout box hugs the ink.
-let minX = Infinity,
-  minY = Infinity,
-  maxX = -Infinity,
-  maxY = -Infinity;
-for (const p of glyphPaths) {
-  const b = p.getBoundingBox();
-  if (b.isEmpty()) continue;
-  minX = Math.min(minX, b.x1);
-  minY = Math.min(minY, b.y1);
-  maxX = Math.max(maxX, b.x2);
-  maxY = Math.max(maxY, b.y2);
-}
-
-const r = (n: number) => Math.round(n * 10) / 10;
-const glyphs: string[][] = [];
-for (const p of glyphPaths) {
-  const contours: string[] = [];
-  let d = "";
-  for (const c of p.commands) {
-    if (c.type === "M") {
-      if (d) contours.push(d + "Z");
-      d = `M${r(c.x - minX)} ${r(c.y - minY)}`;
-    } else if (c.type === "L") d += `L${r(c.x - minX)} ${r(c.y - minY)}`;
-    else if (c.type === "Q") d += `Q${r(c.x1 - minX)} ${r(c.y1 - minY)} ${r(c.x - minX)} ${r(c.y - minY)}`;
-    else if (c.type === "C")
-      d += `C${r(c.x1 - minX)} ${r(c.y1 - minY)} ${r(c.x2 - minX)} ${r(c.y2 - minY)} ${r(c.x - minX)} ${r(c.y - minY)}`;
-  }
-  if (d) contours.push(d + "Z");
-  if (contours.length) glyphs.push(contours);
-}
-
-const W = maxX - minX,
-  H = maxY - minY;
-
-/**
- * The signature sits to the right of the name, on its baseline, tilted up like a hand
- * signing the work. Placed here in the name's coordinate space, so the browser only
- * receives the finished stroke.
- */
-const SIG_CAP = 0.46; // signature cap height, as a fraction of the name's height
-const SIG_TILT = (-8 * Math.PI) / 180; // rising to the right
-const SIG_GAP = 0.16; // gap after the name, as a fraction of its height
-
-let sig: number[] = [];
-let totalW = W;
-if (signature?.length) {
-  const k = (SIG_CAP * H) / SIGNATURE_CAP;
-  const cos = Math.cos(SIG_TILT),
-    sin = Math.sin(SIG_TILT);
-  const pts = signature.map(([x, y]) => [(x * cos - y * sin) * k, (x * sin + y * cos) * k]);
-  const dx = W + SIG_GAP * H - Math.min(...pts.map((p) => p[0])), // starts just after the name
-    dy = H; // its baseline origin sits on the name's baseline
-  sig = pts.flatMap(([x, y]) => [r(x + dx), r(y + dy)]);
-  totalW = Math.max(W, ...pts.map((p) => p[0] + dx));
-}
-
-// The layout box covers the name and the signature, so they scale together.
-const data = { w: r(totalW), h: r(H), glyphs, sig };
+const data = cutArtwork(name, font, signature);
+const { w, h, glyphs, sig } = data;
 ---
 
 <header class="laser" data-laser>
   <div class="laser-col">
-    <h1 class="laser-slot" data-laser-slot style={`aspect-ratio: ${data.w} / ${data.h}`}>
+    <h1 class="laser-slot" data-laser-slot style={`aspect-ratio: ${w} / ${h}`}>
       <span class="sr-only">{name}</span>
       <!-- Static fallback (no JS): the finished cut-out. -->
-      <svg class="laser-static" viewBox={`0 0 ${data.w} ${data.h}`} aria-hidden="true">
+      <svg class="laser-static" viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
         <path d={glyphs.flat().join("")} fill-rule="evenodd"></path>
         {sig.length > 0 && (
           <polyline points={sig.join(" ")} fill="none" stroke="currentColor" stroke-width="5" />
@@ -104,12 +34,14 @@ const data = { w: r(totalW), h: r(H), glyphs, sig };
 </header>
 
 <script>
-  import { initLaser } from "../scripts/laser";
+  import { initLaser } from "../laser/laser";
   document.querySelectorAll<HTMLElement>("[data-laser]").forEach(initLaser);
 </script>
 
 <style>
   .laser {
+    /* 1 = freshly cut, 0 = healed back to blank wood (replay drives this). */
+    --laser-heal: 1;
     position: relative;
     padding: clamp(4rem, 12vh, 8rem) 0 clamp(2rem, 6vh, 3.5rem);
     /* Clip sideways (rails run off the right edge) but let the machine's
@@ -128,8 +60,12 @@ const data = { w: r(totalW), h: r(H), glyphs, sig };
   .laser :global(.laser-fx) {
     z-index: 51;
   }
+  .laser :global(.laser-under),
+  .laser :global(.laser-kerf) {
+    opacity: var(--laser-heal);
+  }
   .laser :global(.laser-scorch) {
-    opacity: 0.24; /* SCORCH_OPACITY in laser.ts */
+    opacity: calc(0.24 * var(--laser-heal));
     filter: blur(2.5px);
   }
   .laser-col {

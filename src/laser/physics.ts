@@ -9,6 +9,7 @@
  *
  * World = the viewport. Bodies rest on the bottom edge of the screen.
  */
+import { clamp, type Pt, type Rect } from "./geometry";
 
 interface Circle {
   x: number;
@@ -39,13 +40,6 @@ interface Body {
   homeY: number;
 }
 
-export interface Rect {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
-
 interface Contact {
   a: Body;
   b: Body | null;
@@ -68,18 +62,13 @@ interface Contact {
 
 export interface Physics {
   /** Add a cut-out piece. `path`/`bbox` are in the coordinates of `origin` (viewport px). */
-  add(
-    path: Path2D,
-    bbox: { x0: number; y0: number; x1: number; y1: number },
-    origin: { x: number; y: number },
-    step: number,
-  ): void;
+  add(path: Path2D, bbox: Rect, origin: Pt, step: number): void;
   /**
    * Pull every piece back into the hole it was cut from over `ms`. `origin()` gives the
    * current viewport position of the coordinate space passed to `add` (it may have scrolled).
    * Pieces stay seated until `clear()`.
    */
-  home(ms: number, origin: () => { x: number; y: number }): void;
+  home(ms: number, origin: () => Pt): void;
   /** Remove all pieces immediately. */
   clear(): void;
   /** Static boxes (viewport px) the pieces collide with, e.g. the cutter and its rails. */
@@ -102,7 +91,6 @@ const SLEEP_TIME = 0.6;
 export const HOME_FLIGHT = 0.8;
 
 const key = (ix: number, iy: number) => (ix + 2048) * 4096 + (iy + 2048);
-const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 export function createPhysics(colors: { fill: string; edge: string }): Physics {
   const hit = document.createElement("canvas").getContext("2d")!;
@@ -122,7 +110,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
   let homing: {
     start: number;
     dur: number;
-    origin: () => { x: number; y: number };
+    origin: () => Pt;
     from: Map<Body, { x: number; y: number; a: number }>;
   } | null = null;
   let obstacles: Rect[] = [];
@@ -150,12 +138,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
   }
 
   // ── Building bodies ───────────────────────────────────────────────────────
-  function add(
-    path: Path2D,
-    bb: { x0: number; y0: number; x1: number; y1: number },
-    origin: { x: number; y: number },
-    step: number,
-  ) {
+  function add(path: Path2D, bb: Rect, origin: Pt, step: number) {
     const inside = (x: number, y: number) => hit.isPointInPath(path, x, y, "evenodd");
     const ring = [
       [2, 0],
@@ -630,7 +613,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
 
   return {
     add,
-    home(ms: number, origin: () => { x: number; y: number }) {
+    home(ms: number, origin: () => Pt) {
       if (!bodies.length) return;
       drag = null;
       document.documentElement.classList.remove("laser-dragging", "laser-grabbable");
