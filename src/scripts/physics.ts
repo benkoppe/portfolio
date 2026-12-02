@@ -34,6 +34,9 @@ interface Body {
   still: number;
   /** Ignores obstacles until it has fallen clear of them (it's born under the cutter head). */
   ghost: boolean;
+  /** Where the piece was cut from, relative to the origin passed to `add`. */
+  homeX: number;
+  homeY: number;
 }
 
 export interface Rect {
@@ -66,8 +69,14 @@ interface Contact {
 export interface Physics {
   /** Add a cut-out piece. `path`/`bbox` are in the coordinates of `origin` (viewport px). */
   add(path: Path2D, bbox: { x0: number; y0: number; x1: number; y1: number }, origin: { x: number; y: number }, step: number): void;
-  /** Fade all pieces out over `ms`, then remove them. */
-  fadeOut(ms: number): void;
+  /**
+   * Pull every piece back into the hole it was cut from over `ms`. `origin()` gives the
+   * current viewport position of the coordinate space passed to `add` (it may have scrolled).
+   * Pieces stay seated until `clear()`.
+   */
+  home(ms: number, origin: () => { x: number; y: number }): void;
+  /** Remove all pieces immediately. */
+  clear(): void;
   /** Static boxes (viewport px) the pieces collide with, e.g. the cutter and its rails. */
   setObstacles(rects: Rect[]): void;
 }
@@ -83,6 +92,9 @@ const FRICTION = 0.55;
 const SLEEP_V = 14;
 const SLEEP_W = 0.12;
 const SLEEP_TIME = 0.6;
+
+/** Fraction of `home()` spent flying back; the rest is seating (shadow + edge fade). */
+export const HOME_FLIGHT = 0.8;
 
 const key = (ix: number, iy: number) => (ix + 2048) * 4096 + (iy + 2048);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -101,7 +113,12 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
   let running = false;
   let last = 0;
   let drag: { b: Body; ax: number; ay: number; tx: number; ty: number; id: number } | null = null;
-  let fade: { start: number; dur: number } | null = null;
+  let homing: {
+    start: number;
+    dur: number;
+    origin: () => { x: number; y: number };
+    from: Map<Body, { x: number; y: number; a: number }>;
+  } | null = null;
   let obstacles: Rect[] = [];
 
   function resize() {
@@ -182,6 +199,8 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
       asleep: false,
       still: 0,
       ghost: true,
+      homeX: cx,
+      homeY: cy,
     });
     kick();
   }
@@ -393,35 +412,50 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
   // ── Rendering ─────────────────────────────────────────────────────────────
   function render(now: number) {
     ctx.clearRect(0, 0, W, H);
-    let alpha = 1;
-    if (fade) {
-      alpha = 1 - clamp((now - fade.start) / fade.dur, 0, 1);
-      if (alpha <= 0) {
-        bodies.length = 0;
-        fade = null;
-        drag = null;
-        document.documentElement.classList.remove("laser-dragging");
-        return;
-      }
+
+    // Homing: each piece is pulled back to its hole, accelerating as it goes (suction),
+    // and its lift shadow and burnt edge disappear as it seats flush with the page.
+    let a = 1, e = 1, o = { x: 0, y: 0 };
+    if (homing) {
+      a = clamp((now - homing.start) / homing.dur, 0, 1);
+      e = Math.pow(clamp(a / HOME_FLIGHT, 0, 1), 2.4);
+      o = homing.origin();
     }
+
     for (const b of bodies) {
-      const lifted = drag?.b === b;
+      let x = b.x, y = b.y, ang = b.a, lift = drag?.b === b ? 1 : 0, edge = 1;
+      const f = homing?.from.get(b);
+      if (homing && f) {
+        x = f.x + (o.x + b.homeX - f.x) * e;
+        y = f.y + (o.y + b.homeY - f.y) * e;
+        let da = (0 - f.a) % (Math.PI * 2);
+        if (da > Math.PI) da -= Math.PI * 2;
+        if (da < -Math.PI) da += Math.PI * 2;
+        ang = f.a + da * e;
+        // lifted in flight, then settles flush and its burnt edge heals away
+        lift = edge = a < HOME_FLIGHT ? 1 : (1 - a) / (1 - HOME_FLIGHT);
+      }
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(b.x, b.y);
-      ctx.rotate(b.a);
-      // shadow offsets are in device pixels and unaffected by rotation: light stays top-left
-      ctx.shadowColor = lifted ? "rgba(40,30,20,0.26)" : "rgba(40,30,20,0.22)";
-      ctx.shadowBlur = (lifted ? 18 : 6) * dpr;
-      ctx.shadowOffsetX = (lifted ? 9 : 2.5) * dpr;
-      ctx.shadowOffsetY = (lifted ? 14 : 4) * dpr;
+      ctx.translate(x, y);
+      ctx.rotate(ang);
+      // Shadow offsets are in device pixels and unaffected by rotation: light stays top-left.
+      // Resting: a small contact shadow. Lifted: larger and softer. Seated: none.
+      const resting = homing ? 0 : 1;
+      const k = (lo: number, hi: number) => (lo * resting * (1 - lift) + hi * lift) * dpr;
+      ctx.shadowColor = `rgba(40,30,20,${(0.22 * resting * (1 - lift) + 0.26 * lift).toFixed(3)})`;
+      ctx.shadowBlur = k(6, 18);
+      ctx.shadowOffsetX = k(2.5, 9);
+      ctx.shadowOffsetY = k(4, 14);
       ctx.fillStyle = colors.paper;
       ctx.fill(b.path, "evenodd");
       ctx.shadowColor = "transparent";
       // burnt kerf edge
-      ctx.lineWidth = 1.1;
-      ctx.strokeStyle = colors.edge;
-      ctx.stroke(b.path);
+      if (edge > 0) {
+        ctx.globalAlpha = edge;
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = colors.edge;
+        ctx.stroke(b.path);
+      }
       ctx.restore();
     }
   }
@@ -429,9 +463,10 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
   function loop(now: number) {
     const dt = Math.min(1 / 30, (now - last) / 1000);
     last = now;
-    if (dt > 0) for (let i = 0; i < SUBSTEPS; i++) step(dt / SUBSTEPS);
+    if (!homing && dt > 0) for (let i = 0; i < SUBSTEPS; i++) step(dt / SUBSTEPS);
     render(now);
-    if (bodies.length && (drag || fade || bodies.some((b) => !b.asleep))) raf = requestAnimationFrame(loop);
+    const homingActive = homing && now - homing.start < homing.dur;
+    if (bodies.length && (drag || homingActive || bodies.some((b) => !b.asleep))) raf = requestAnimationFrame(loop);
     else running = false;
   }
 
@@ -461,7 +496,7 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
   addEventListener(
     "pointerdown",
     (e) => {
-      if (e.button !== 0 || fade) return;
+      if (e.button !== 0 || homing) return;
       const p = pick(e.clientX, e.clientY);
       if (!p) return;
       e.preventDefault();
@@ -478,7 +513,7 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
       drag.ty = e.clientY;
       return;
     }
-    if (e.pointerType === "mouse" && bodies.length) {
+    if (e.pointerType === "mouse" && bodies.length && !homing) {
       document.documentElement.classList.toggle("laser-grabbable", !!pick(e.clientX, e.clientY));
     }
   });
@@ -495,17 +530,30 @@ export function createPhysics(colors: { paper: string; edge: string }): Physics 
     "touchstart",
     (e) => {
       const t = e.touches[0];
-      if (t && pick(t.clientX, t.clientY)) e.preventDefault();
+      if (t && !homing && pick(t.clientX, t.clientY)) e.preventDefault();
     },
     { passive: false },
   );
 
   return {
     add,
-    fadeOut(ms: number) {
+    home(ms: number, origin: () => { x: number; y: number }) {
       if (!bodies.length) return;
-      fade = { start: performance.now(), dur: ms };
+      drag = null;
+      document.documentElement.classList.remove("laser-dragging", "laser-grabbable");
+      homing = {
+        start: performance.now(),
+        dur: ms,
+        origin,
+        from: new Map(bodies.map((b) => [b, { x: b.x, y: b.y, a: b.a }])),
+      };
       kick();
+    },
+    clear() {
+      bodies.length = 0;
+      homing = null;
+      drag = null;
+      ctx.clearRect(0, 0, W, H);
     },
     setObstacles(rects: Rect[]) {
       // Boxes appearing (machine parked) shouldn't shove letters already under them:

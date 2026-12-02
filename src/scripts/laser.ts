@@ -12,7 +12,7 @@
  * to the bottom of the viewport, where they can be dragged and thrown.
  */
 
-import { createPhysics, type Physics } from "./physics";
+import { createPhysics, HOME_FLIGHT, type Physics } from "./physics";
 
 export interface LaserData {
   /** Layout box in font units (1000 = 1em). */
@@ -67,7 +67,7 @@ const PIERCE = 0.07; // dwell before each cut
 const HOLD = 0.35; // pause at rest before starting
 const OUTRO = 0.8;
 const TRAIL = 0.16; // seconds of glowing trail behind the beam
-const RESET = 0.7; // replay: name fades out while the head returns to rest // seconds for a piece to fall away
+const RESET = 0.9; // replay: letters fly back into their holes while the head returns to the start
 const RAIL_W = 22; // aluminium extrusion width
 const CARRIAGE_W = 54;
 const CARRIAGE_H = 48;
@@ -786,22 +786,29 @@ export function initLaser(root: HTMLElement) {
   function replay() {
     if (reduced || !contours.length) return play();
     cancelAnimationFrame(raf);
-    physics.fadeOut(RESET * slow * 1000); // fallen letters fade with the name
     done = false; // the machine is moving again: not solid
+    // Fallen letters get sucked back into their holes (the header may have scrolled).
+    physics.home(RESET * slow * 1000, () => {
+      const rb = root.getBoundingClientRect();
+      return { x: rb.left, y: rb.top };
+    });
     const from = headPos;
     const t0 = performance.now();
     const step = (now: number) => {
       const a = clamp((now - t0) / 1000 / slow / RESET, 0, 1);
       const e = easeInOut(a);
       fx.clearRect(0, 0, W, H);
-      // Re-cover everything beneath with fresh page, gradually.
-      fx.globalAlpha = e;
+      // As the letters seat, the scorch, kerf lines and seams heal back into fresh page.
+      fx.globalAlpha = smoothstep(HOME_FLIGHT, 1, a);
       fx.fillStyle = colors.paper;
       fx.fillRect(0, 0, W, H);
       fx.globalAlpha = 1;
       drawMachine({ x: from.x + (startA.x - from.x) * e, y: from.y + (startA.y - from.y) * e }, false, 0);
       if (a < 1) raf = requestAnimationFrame(step);
-      else play();
+      else {
+        physics.clear();
+        play();
+      }
     };
     raf = requestAnimationFrame(step);
   }

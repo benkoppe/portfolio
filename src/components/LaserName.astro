@@ -81,6 +81,10 @@ const data = { w: r(maxX - minX), h: r(maxY - minY), glyphs };
     height: 100%;
     pointer-events: none;
   }
+  /* The machine sits above everything, including the fallen letters (z-index 50). */
+  .laser :global(.laser-fx) {
+    z-index: 51;
+  }
   .laser :global(.laser-scorch) {
     opacity: 0.16;
     filter: blur(2.5px);
