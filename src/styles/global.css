@@ -92,26 +92,6 @@ a:hover {
   margin: 0;
 }
 
-footer {
-  margin-top: 4rem;
-}
-
-.replay {
-  font: inherit;
-  font-size: 0.875rem;
-  color: var(--muted);
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: var(--rule);
-  text-underline-offset: 0.2em;
-}
-.replay:hover {
-  color: var(--ink);
-}
-
 /* Cut-out letters live on a fixed layer over the whole viewport. */
 .laser-physics {
   position: fixed;

@@ -30,6 +30,19 @@ const { w, h, glyphs, sig } = data;
       </svg>
     </h1>
   </div>
+  <!-- Shown under the parked laser head once the first cut is done. -->
+  <button
+    type="button"
+    class="laser-replay"
+    data-laser-replay
+    aria-label="Replay the cut"
+    title="Replay the cut"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 12a9 9 0 1 0 2.64-6.36L3 8.27" />
+      <path d="M3 3v5.27h5.27" />
+    </svg>
+  </button>
   <script type="application/json" is:inline data-laser-json set:html={JSON.stringify(data)} />
 </header>
 
@@ -67,6 +80,57 @@ const { w, h, glyphs, sig } = data;
   .laser :global(.laser-scorch) {
     opacity: calc(0.24 * var(--laser-heal));
     filter: blur(2.5px);
+  }
+  .laser-replay {
+    position: absolute;
+    z-index: 52; /* above the machine */
+    width: 2.25rem;
+    height: 2.25rem;
+    margin: 0;
+    padding: 0.5rem;
+    translate: -50% 0;
+    border: 1px solid var(--rule);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--wood) 85%, transparent);
+    color: var(--muted);
+    cursor: pointer;
+    /* Hidden (and out of the tab order) until the first cut is done. */
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0.8s ease,
+      visibility 0s 0.8s,
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .laser-replay.is-shown {
+    opacity: 1;
+    visibility: visible;
+    transition:
+      opacity 0.8s ease 0.5s,
+      visibility 0s 0.5s,
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .laser-replay:hover,
+  .laser-replay:focus-visible {
+    color: var(--ink);
+    border-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  }
+  .laser-replay svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .laser-replay.is-shown {
+      transition: none;
+    }
   }
   .laser-col {
     position: relative;

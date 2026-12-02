@@ -11,7 +11,7 @@
 import type { LaserData } from "./artwork";
 import { clamp, easeInOut, lerp, smoothstep, type Pt } from "./geometry";
 import { createFx } from "./fx";
-import { machineFootprint } from "./machine";
+import { CARRIAGE_H, machineFootprint } from "./machine";
 import { createPhysics, HOME_FLIGHT } from "./physics";
 import { layoutSheet, type Piece, type Sheet } from "./sheet";
 import { planToolpath, sweep, type Toolpath } from "./toolpath";
@@ -42,6 +42,7 @@ export function initLaser(root: HTMLElement) {
   const fxCanvas = layer("fx");
   const [kerf, scorch, under] = ["kerf", "scorch", "under"].map((n) => layer(n).getContext("2d")!);
   const fx = createFx(fxCanvas.getContext("2d")!);
+  const replayButton = root.querySelector<HTMLButtonElement>("[data-laser-replay]");
 
   const style = getComputedStyle(root);
   const underColor = style.getPropertyValue("--under").trim() || "#1f1c19";
@@ -187,6 +188,12 @@ export function initLaser(root: HTMLElement) {
     fx.reset();
     fx.idle(sheet.park);
     setPhase({ name: "parked" });
+    // The replay control appears under the parked head after the first cut, and stays.
+    if (replayButton) {
+      replayButton.style.left = `${sheet.park.x}px`;
+      replayButton.style.top = `${sheet.park.y + CARRIAGE_H / 2 + 14}px`;
+      replayButton.classList.add("is-shown");
+    }
   }
 
   /** The finished job in one go (reduced motion, or after a resize): no letters are freed. */
@@ -231,7 +238,7 @@ export function initLaser(root: HTMLElement) {
   }).observe(root);
   // The machine scrolls with the page, but the letters are fixed to the viewport.
   addEventListener("scroll", syncObstacles, { passive: true });
-  document.querySelectorAll("[data-laser-replay]").forEach((b) => b.addEventListener("click", replay));
+  replayButton?.addEventListener("click", replay);
 
   play();
 }
