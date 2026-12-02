@@ -39,6 +39,7 @@ async function run({ trials, seed }) {
     letters.length === sheet.pieces.length ? `"${letters[i]}"` : `piece ${i}`,
   );
   const KINDS = ["drop", "throw", "sweep", "press"];
+  const EDGE_PX = 3;
   const pairs = [];
   for (let a = 0; a < sheet.pieces.length; a++)
     for (let b = 0; b < sheet.pieces.length; b++) if (a !== b) pairs.push([a, b]);
@@ -164,16 +165,25 @@ async function run({ trials, seed }) {
     pointer("pointerup", release.x, release.y);
     advance(4000);
 
-    // Overlap area: pixels both letters cover fully.
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const g = canvas.getContext("2d");
+    // Deep overlap: pixels both letters cover once each is shaved by EDGE_PX, so resting contact
+    // along an edge doesn't count.
+    const layer = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      return canvas.getContext("2d");
+    };
+    const g = layer();
     g.globalCompositeOperation = "lighter";
-    g.fillStyle = "rgb(100,0,0)";
     for (const path of [mover, target]) {
-      g.setTransform(poses.get(path));
-      g.fill(path, "evenodd");
+      const own = layer();
+      own.setTransform(poses.get(path));
+      own.fillStyle = "rgb(100,0,0)";
+      own.fill(path, "evenodd");
+      own.globalCompositeOperation = "destination-out";
+      own.lineWidth = 2 * EDGE_PX;
+      own.stroke(path);
+      g.drawImage(own.canvas, 0, 0);
     }
     const pixels = g.getImageData(0, 0, width, height).data;
     let overlap = 0;
@@ -259,10 +269,11 @@ async function tracking() {
   physics.add(piece, { x: 0, y: 0 }, sheet.bodyStep);
   for (let i = 0; i < 240; i++) frame();
   const hit = document.createElement("canvas").getContext("2d");
+  // Grab the point furthest from the centre, where it has the most leverage to swing.
   let local = null;
-  for (let r = 0; r < 80 && !local; r++)
-    for (let a = 0; a < 24 && !local; a++) {
-      const p = new DOMPoint(r * Math.cos((a / 24) * Math.PI * 2), r * Math.sin((a / 24) * Math.PI * 2));
+  for (let r = 0; r < 90; r++)
+    for (let a = 0; a < 48; a++) {
+      const p = new DOMPoint(r * Math.cos((a / 48) * Math.PI * 2), r * Math.sin((a / 48) * Math.PI * 2));
       if (hit.isPointInPath(bodyPath, p.x, p.y, "evenodd")) local = p;
     }
   const start = pose.transformPoint(local);
@@ -295,14 +306,31 @@ async function tracking() {
     }
     results.push({ speed, worst });
   }
+  // Shake it hard, then hold still: the swing should die down.
+  const rest = { x: centre.x + radius * Math.cos(angle), y: centre.y + radius * Math.sin(angle) };
+  for (let i = 0; i < 90; i++) {
+    pointer("pointermove", rest.x + 120 * Math.sin((i / 60) * 3 * 2 * Math.PI), rest.y);
+    frame();
+  }
+  pointer("pointermove", rest.x, rest.y);
+  let heading = Math.atan2(pose.b, pose.a);
+  let turned = 0;
+  for (let i = 0; i < 60; i++) {
+    frame();
+    const next = Math.atan2(pose.b, pose.a);
+    turned += Math.abs(((next - heading + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+    heading = next;
+  }
   pointer("pointerup", 0, 0);
   lifetime.abort();
-  return results;
+  return { trails: results, turnsAfterShake: turned / (2 * Math.PI) };
 }
 
-// Letters at rest may overlap their outlines by a few px; lodged ones overlap by hundreds.
-const STUCK_PX = 120;
+// Resting letters overlap by under 3 px at their edges, which the measure ignores. Lodged letters
+// overlap by hundreds of px² beyond that.
+const STUCK_PX = 40;
 const MAX_TRAIL_PX = 1;
+const MAX_TURNS_AFTER_SHAKE = 1;
 
 const exitCode = await withSite("dev", async (page, site) => {
   await page.send("Page.navigate", { url: `${site}__stress` });
@@ -313,17 +341,24 @@ const exitCode = await withSite("dev", async (page, site) => {
       `trial ${r.trial}: ${r.kind} of ${r.mover} onto ${r.target}` +
         `${r.speed ? ` at ${r.speed} px/frame` : ""} ended ${r.overlap} px² inside it`,
     );
-  const worst = Math.max(...results.map((r) => r.overlap));
-  console.log(`${stuck.length} of ${results.length} trials stuck. Largest overlap ${worst} px².`);
+  const worst = results.reduce((a, b) => (b.overlap > a.overlap ? b : a));
+  console.log(
+    `${stuck.length} of ${results.length} trials stuck. Largest overlap ${worst.overlap} px², ` +
+      `trial ${worst.trial}: ${worst.kind} of ${worst.mover} onto ${worst.target}.`,
+  );
 
-  const trails = await page.call(tracking);
+  const { trails, turnsAfterShake } = await page.call(tracking);
   const lagging = trails.filter((t) => t.worst > MAX_TRAIL_PX);
   for (const t of trails)
     console.log(
       `Dragging at ${t.speed} px/s, the letter trails the cursor by up to ${t.worst.toFixed(1)} px.`,
     );
+  console.log(
+    `After a hard shake, a held letter turns ${turnsAfterShake.toFixed(2)} times in the next second.`,
+  );
+  const spinning = turnsAfterShake > MAX_TURNS_AFTER_SHAKE;
 
   if (page.errors.length) console.error(`page errors:\n  ${page.errors.join("\n  ")}`);
-  return stuck.length || lagging.length || page.errors.length ? 1 : 0;
+  return stuck.length || lagging.length || spinning || page.errors.length ? 1 : 0;
 });
 process.exit(exitCode);
