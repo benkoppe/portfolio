@@ -5,13 +5,16 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "check": "tsc --noEmit"
   },
   "dependencies": {
     "astro": "^7.4.13"
   },
   "devDependencies": {
+    "@types/node": "^24.19.4",
     "opentype.js": "^2.0.0",
-    "prettier": "3.10.1"
+    "prettier": "3.10.1",
+    "typescript": "^5.9.3"
   }
 }
