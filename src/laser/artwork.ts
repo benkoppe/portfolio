@@ -10,6 +10,8 @@ export interface ScoreSpec {
   readonly capHeight?: number;
   readonly tilt?: number;
   readonly gap?: number;
+  /** Feed-rate multiplier relative to the default score speed. */
+  readonly speed?: number;
 }
 
 const FONT_SIZE = 1000;
@@ -84,5 +86,12 @@ export function buildArtwork(font: Font, text: string, score?: ScoreSpec): Laser
     stroke.flatMap(([px, py]) => [round(px + offsetX), round(py + height)]),
   );
   const totalWidth = Math.max(1, textWidth, scoreMaxX + offsetX);
-  return { w: round(totalWidth), h: round(height), glyphs, scores };
+  const scoreSpeed = score.speed !== undefined && score.speed !== 1 ? score.speed : undefined;
+  return {
+    w: round(totalWidth),
+    h: round(height),
+    glyphs,
+    scores,
+    ...(scoreSpeed !== undefined ? { scoreSpeed } : {}),
+  };
 }

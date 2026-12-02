@@ -89,7 +89,8 @@ export function planToolpath(sheet: Sheet, park: Point): Toolpath {
     moves.push({ kind: "pierce", duration: pierceDur });
     totalDuration += pierceDur;
 
-    const { segments, duration: burnDur } = buildSegments(stroke.points, stroke.burn);
+    const speedScale = stroke.burn === "score" ? sheet.scoreSpeed : 1;
+    const { segments, duration: burnDur } = buildSegments(stroke.points, stroke.burn, speedScale);
     moves.push({ kind: "burn", burn: stroke.burn, duration: burnDur, segments, frees: stroke.frees });
     totalDuration += burnDur;
     cursor = stroke.points[stroke.points.length - 1];
@@ -243,9 +244,13 @@ function sliceSegments(
   return out;
 }
 
-function buildSegments(points: readonly Point[], kind: BurnKind): { segments: Segment[]; duration: number } {
+function buildSegments(
+  points: readonly Point[],
+  kind: BurnKind,
+  speedScale = 1,
+): { segments: Segment[]; duration: number } {
   const closed = kind === "cut";
-  const feed = MOTION.feed[kind];
+  const feed = MOTION.feed[kind] * speedScale;
   const slowdown = MOTION.cornerSlowdown[kind];
   const uniqueCount = closed ? points.length - 1 : points.length;
   const wrap = (i: number) => ((i % uniqueCount) + uniqueCount) % uniqueCount;

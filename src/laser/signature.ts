@@ -99,13 +99,13 @@ function dot(cx: number, cy: number, rx: number, ry: number): DesignPoint[] {
 }
 
 const SMILE_ARC: DesignPoint[] = catmullRom([
-  [180, -645],
-  [254, -555],
-  [304, -445],
-  [316, -345],
-  [298, -235],
-  [248, -135],
   [178, -60],
+  [248, -135],
+  [298, -235],
+  [316, -345],
+  [304, -445],
+  [254, -555],
+  [180, -645],
 ]);
 
 export const SMILEY: ScoreSpec = {
@@ -114,6 +114,7 @@ export const SMILEY: ScoreSpec = {
   capHeight: 0.54,
   tilt: (-8 * Math.PI) / 180,
   gap: 0.22,
+  speed: 0.13,
 };
 
 function catmullRom(pts: DesignPoint[], steps = 7): DesignPoint[] {

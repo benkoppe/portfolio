@@ -7,6 +7,7 @@ export interface LaserData {
   glyphs: string[][];
   /** Scored polylines, each a flat `[x0, y0, x1, y1, ...]`. */
   scores: number[][];
+  scoreSpeed?: number;
 }
 
 /** A closed contour, sampled evenly in header px. The first point is not repeated at the end. */
@@ -33,6 +34,7 @@ export interface Sheet {
   glyphs: Glyph[];
   pieces: Piece[];
   scores: Point[][];
+  scoreSpeed: number;
 }
 
 const SAMPLE_SPACING_PX = 1.5;
@@ -105,6 +107,7 @@ export function layoutSheet(data: LaserData, header: DOMRect, slot: DOMRect, max
     glyphs,
     pieces: glyphs.flatMap((g) => g.pieces),
     scores,
+    scoreSpeed: data.scoreSpeed ?? 1,
   };
 }
 
