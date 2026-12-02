@@ -30,7 +30,6 @@
         {
           packages.prettier = prettier;
 
-          # `nix fmt` formats the whole repo; `nix flake check` verifies it's formatted.
           treefmt = {
             projectRootFile = "flake.nix";
 
