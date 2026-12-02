@@ -15,6 +15,9 @@
 }
 
 html {
+  /* No rubber-band bounce past the page edges: the rails run off the page, and
+     browsers don't paint anything beyond it, so a bounce would reveal their ends. */
+  overscroll-behavior: none;
   background: var(--paper);
   color: var(--ink);
   font: 400 1.0625rem/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
