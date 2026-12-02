@@ -1,9 +1,10 @@
-// Drops and throws every letter at every other letter with the real physics module, and fails if
-// any pair ends up lodged inside each other.
+// Drops, throws, sweeps and presses every letter into every other letter with the real physics
+// module, and fails if any pair ends up lodged inside each other. Also fails if a dragged letter
+// doesn't stay under the cursor.
 //   pnpm stress [trials] [seed]
 import { withSite } from "./lib/browser.mjs";
 
-const trials = Number(process.argv[2] ?? 60);
+const trials = Number(process.argv[2] ?? 96);
 const seed = Number(process.argv[3] ?? 1);
 
 /** Runs in the page. Returns one result per trial. */
@@ -37,6 +38,7 @@ async function run({ trials, seed }) {
   const labels = sheet.pieces.map((_, i) =>
     letters.length === sheet.pieces.length ? `"${letters[i]}"` : `piece ${i}`,
   );
+  const KINDS = ["drop", "throw", "sweep", "press"];
   const pairs = [];
   for (let a = 0; a < sheet.pieces.length; a++)
     for (let b = 0; b < sheet.pieces.length; b++) if (a !== b) pairs.push([a, b]);
@@ -44,7 +46,7 @@ async function run({ trials, seed }) {
   const results = [];
   for (let trial = 0; trial < trials; trial++) {
     const [moverIndex, targetIndex] = pairs[trial % pairs.length];
-    const kind = Math.floor(trial / pairs.length) % 2 ? "throw" : "drop";
+    const kind = KINDS[Math.floor(trial / pairs.length) % KINDS.length];
 
     // Records each body's last drawn transform, keyed by its path.
     const poses = new Map();
@@ -130,7 +132,24 @@ async function run({ trials, seed }) {
     advance(400);
     let speed = 0;
     let release = above;
-    if (kind === "throw") {
+    const toward = (to, frames) => {
+      const from = release;
+      for (let i = 1; i <= frames; i++) {
+        release = { x: from.x + ((to.x - from.x) * i) / frames, y: from.y + ((to.y - from.y) * i) / frames };
+        pointer("pointermove", release.x, release.y);
+        advance(FRAME_MS);
+      }
+    };
+    if (kind === "sweep") {
+      // Drag it fast straight through the target and let go on the far side.
+      speed = random(40, 150);
+      const far = { x: 2 * aim.e - above.x, y: 2 * aim.f - above.y };
+      toward(far, Math.ceil(Math.hypot(far.x - above.x, far.y - above.y) / speed));
+    } else if (kind === "press") {
+      // Press it into the target's middle for a second and let go there.
+      toward({ x: aim.e, y: aim.f }, 20);
+      advance(1000);
+    } else if (kind === "throw") {
       speed = random(40, 80);
       const dx = aim.e - above.x;
       const dy = aim.f - above.y;
@@ -173,8 +192,117 @@ async function run({ trials, seed }) {
   return results;
 }
 
+/** Runs in the page. Drags a letter in a circle at rising speeds and reports how far it trails. */
+async function tracking() {
+  const html = await (await fetch("/")).text();
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const data = JSON.parse(doc.querySelector("[data-laser-json]")?.textContent ?? "");
+  const { layoutSheet } = await import("/src/laser/sheet.ts");
+  const { createPhysics } = await import("/src/laser/physics.ts");
+  let now = 0;
+  performance.now = () => now;
+  const sheet = layoutSheet(
+    data,
+    new DOMRect(0, 0, innerWidth, 400),
+    new DOMRect(470, 120, 340, (340 * data.h) / data.w),
+  );
+  let pose = null;
+  let bodyPath = null;
+  const real = document.createElement("canvas").getContext("2d");
+  const ctx = new Proxy(real, {
+    get(target, prop) {
+      if (prop === "fill")
+        return (path, rule) => {
+          pose = target.getTransform();
+          bodyPath = path;
+          target.fill(path, rule);
+        };
+      const value = target[prop];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+    set(target, prop, value) {
+      target[prop] = value;
+      return true;
+    },
+  });
+  let due = false;
+  const lifetime = new AbortController();
+  const physics = createPhysics({
+    ctx,
+    colors: { fill: "#000", edge: "#000" },
+    requestFrame: () => {
+      due = true;
+    },
+    signal: lifetime.signal,
+  });
+  const frame = () => {
+    now += 1000 / 60;
+    if (due) {
+      due = false;
+      physics.frame(now);
+    }
+  };
+  const pointer = (type, x, y) =>
+    dispatchEvent(
+      new PointerEvent(type, {
+        clientX: x,
+        clientY: y,
+        pointerId: 5,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        pointerType: "mouse",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  const piece = sheet.pieces[0];
+  physics.add(piece, { x: 0, y: 0 }, sheet.bodyStep);
+  for (let i = 0; i < 240; i++) frame();
+  const hit = document.createElement("canvas").getContext("2d");
+  let local = null;
+  for (let r = 0; r < 80 && !local; r++)
+    for (let a = 0; a < 24 && !local; a++) {
+      const p = new DOMPoint(r * Math.cos((a / 24) * Math.PI * 2), r * Math.sin((a / 24) * Math.PI * 2));
+      if (hit.isPointInPath(bodyPath, p.x, p.y, "evenodd")) local = p;
+    }
+  const start = pose.transformPoint(local);
+  pointer("pointerdown", start.x, start.y);
+  const trail = (x, y) => {
+    const p = pose.transformPoint(local);
+    return Math.hypot(p.x - x, p.y - y);
+  };
+  const centre = { x: 640, y: 330 };
+  const radius = 180;
+  for (let i = 1; i <= 40; i++) {
+    pointer(
+      "pointermove",
+      start.x + ((centre.x + radius - start.x) * i) / 40,
+      start.y + ((centre.y - start.y) * i) / 40,
+    );
+    frame();
+  }
+  const results = [];
+  let angle = 0;
+  for (const speed of [300, 1000, 2000, 4000, 7000]) {
+    let worst = 0;
+    for (let i = 0; i < 60; i++) {
+      angle += speed / 60 / radius;
+      const x = centre.x + radius * Math.cos(angle);
+      const y = centre.y + radius * Math.sin(angle);
+      pointer("pointermove", x, y);
+      frame();
+      if (i >= 10) worst = Math.max(worst, trail(x, y));
+    }
+    results.push({ speed, worst });
+  }
+  pointer("pointerup", 0, 0);
+  lifetime.abort();
+  return results;
+}
+
 // Letters at rest may overlap their outlines by a few px; lodged ones overlap by hundreds.
 const STUCK_PX = 120;
+const MAX_TRAIL_PX = 1;
 
 const exitCode = await withSite("dev", async (page, site) => {
   await page.send("Page.navigate", { url: `${site}__stress` });
@@ -187,7 +315,15 @@ const exitCode = await withSite("dev", async (page, site) => {
     );
   const worst = Math.max(...results.map((r) => r.overlap));
   console.log(`${stuck.length} of ${results.length} trials stuck. Largest overlap ${worst} px².`);
+
+  const trails = await page.call(tracking);
+  const lagging = trails.filter((t) => t.worst > MAX_TRAIL_PX);
+  for (const t of trails)
+    console.log(
+      `Dragging at ${t.speed} px/s, the letter trails the cursor by up to ${t.worst.toFixed(1)} px.`,
+    );
+
   if (page.errors.length) console.error(`page errors:\n  ${page.errors.join("\n  ")}`);
-  return stuck.length || page.errors.length ? 1 : 0;
+  return stuck.length || lagging.length || page.errors.length ? 1 : 0;
 });
 process.exit(exitCode);
