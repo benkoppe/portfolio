@@ -46,7 +46,12 @@ const { w, h, glyphs, scores } = data;
   </button>
   <script type="application/json" is:inline data-laser-json set:html={JSON.stringify(data)} />
   {easterEggData && (
-    <script type="application/json" is:inline data-laser-easter-egg set:html={JSON.stringify(easterEggData)} />
+    <script
+      type="application/json"
+      is:inline
+      data-laser-easter-egg
+      set:html={JSON.stringify(easterEggData)}
+    />
   )}
 </header>
 
