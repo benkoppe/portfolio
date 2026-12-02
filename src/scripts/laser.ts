@@ -169,7 +169,6 @@ export function initLaser(root: HTMLElement) {
     fxC.style.height = `${H + FX_BLEED}px`;
     for (const ctx of [under, paper, scorch, kerf, fx]) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     physStep = clamp(sb.height / 24, 3.5, 8);
-    buildRailTile();
 
     const s = sb.width / data.w;
     const ox = sb.left - rb.left;
@@ -502,69 +501,64 @@ export function initLaser(root: HTMLElement) {
     drawMachine(p, on, head.pierce);
   }
 
-  /** Brushed-aluminium texture: one source image, a pattern per canvas context. */
-  let brushedSrc: HTMLCanvasElement | null = null;
-  const brushedFor = new WeakMap<CanvasRenderingContext2D, CanvasPattern>();
-  function brushedPattern(ctx: CanvasRenderingContext2D = fx) {
-    if (!brushedSrc) {
-      const c = (brushedSrc = document.createElement("canvas"));
-      c.width = 256;
-      c.height = 64;
-      const g = c.getContext("2d")!;
-      for (let y = 0; y < c.height; y++) {
-        for (let i = 0; i < 6; i++) {
-          const x = Math.random() * c.width;
-          const len = 20 + Math.random() * 120;
-          const v = Math.random() < 0.5 ? 255 : 0;
-          g.fillStyle = `rgba(${v},${v},${v},${0.03 + Math.random() * 0.06})`;
-          g.fillRect(x, y, len, 1);
-          g.fillRect(x - c.width, y, len, 1);
-        }
+  /** Brushed-aluminium texture, generated once. */
+  let brushed: CanvasPattern | null = null;
+  function brushedPattern() {
+    if (brushed) return brushed;
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 64;
+    const g = c.getContext("2d")!;
+    for (let y = 0; y < c.height; y++) {
+      for (let i = 0; i < 6; i++) {
+        const x = Math.random() * c.width;
+        const len = 20 + Math.random() * 120;
+        const v = Math.random() < 0.5 ? 255 : 0;
+        g.fillStyle = `rgba(${v},${v},${v},${0.03 + Math.random() * 0.06})`;
+        g.fillRect(x, y, len, 1);
+        g.fillRect(x - c.width, y, len, 1);
       }
     }
-    let pat = brushedFor.get(ctx);
-    if (!pat) brushedFor.set(ctx, (pat = ctx.createPattern(brushedSrc, "repeat")!));
-    return pat;
+    brushed = fx.createPattern(c, "repeat");
+    return brushed!;
   }
 
   /** An aluminium extrusion from `o`, running `len` px in direction `angle`. */
-  function drawRail(o: Pt, angle: number, len: number, ctx: CanvasRenderingContext2D = fx, shadow = true) {
+  function drawRail(o: Pt, angle: number, len: number) {
     const bh = RAIL_W;
-    ctx.save();
-    ctx.translate(o.x, o.y);
-    ctx.rotate(angle);
+    fx.save();
+    fx.translate(o.x, o.y);
+    fx.rotate(angle);
     // shadow offsets are in screen space, so the light stays consistent
-    if (shadow) {
-      ctx.save();
-      ctx.shadowColor = "rgba(45,35,25,0.20)";
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetX = 12;
-      ctx.shadowOffsetY = 18;
-      ctx.fillStyle = "#d4d2cd";
-      ctx.fillRect(0, -bh / 2, len, bh);
-      ctx.restore();
-    }
-    const bg = ctx.createLinearGradient(0, -bh / 2, 0, bh / 2);
+    fx.save();
+    fx.shadowColor = "rgba(45,35,25,0.20)";
+    fx.shadowBlur = 24;
+    fx.shadowOffsetX = 12;
+    fx.shadowOffsetY = 18;
+    fx.fillStyle = "#d4d2cd";
+    fx.fillRect(0, -bh / 2, len, bh);
+    fx.restore();
+    const bg = fx.createLinearGradient(0, -bh / 2, 0, bh / 2);
     bg.addColorStop(0, "#f6f5f2");
     bg.addColorStop(0.35, "#e2e0dc");
     bg.addColorStop(1, "#c3c1bc");
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, -bh / 2, len, bh);
-    ctx.fillStyle = brushedPattern(ctx);
-    ctx.fillRect(0, -bh / 2, len, bh);
+    fx.fillStyle = bg;
+    fx.fillRect(0, -bh / 2, len, bh);
+    fx.fillStyle = brushedPattern();
+    fx.fillRect(0, -bh / 2, len, bh);
     // T-slot groove along the extrusion
-    ctx.fillStyle = "#a7a5a0";
-    ctx.fillRect(0, -2.5, len, 5);
-    ctx.fillStyle = "rgba(0,0,0,0.28)";
-    ctx.fillRect(0, -2.5, len, 1);
-    ctx.fillStyle = "rgba(255,255,255,0.55)";
-    ctx.fillRect(0, 2.5, len, 0.75);
+    fx.fillStyle = "#a7a5a0";
+    fx.fillRect(0, -2.5, len, 5);
+    fx.fillStyle = "rgba(0,0,0,0.28)";
+    fx.fillRect(0, -2.5, len, 1);
+    fx.fillStyle = "rgba(255,255,255,0.55)";
+    fx.fillRect(0, 2.5, len, 0.75);
     // crisp edges
-    ctx.fillStyle = "rgba(255,255,255,0.9)";
-    ctx.fillRect(0, -bh / 2, len, 0.75);
-    ctx.fillStyle = "rgba(0,0,0,0.25)";
-    ctx.fillRect(0, bh / 2 - 0.75, len, 0.75);
-    ctx.restore();
+    fx.fillStyle = "rgba(255,255,255,0.9)";
+    fx.fillRect(0, -bh / 2, len, 0.75);
+    fx.fillStyle = "rgba(0,0,0,0.25)";
+    fx.fillRect(0, bh / 2 - 0.75, len, 0.75);
+    fx.restore();
   }
 
   /** Collision boxes for the machine, in viewport px (the header scrolls; the letters don't). */
@@ -585,41 +579,9 @@ export function initLaser(root: HTMLElement) {
     ]);
   }
 
-  /**
-   * The vertical rail continues above the top of the page (visible when the browser
-   * overscrolls/bounces). Drawing that on the canvas would mean a huge canvas, so it's a
-   * plain element tiled with a strip rendered by the same drawRail code.
-   */
-  const railExt = document.createElement("div");
-  railExt.className = "laser-rail-ext";
-  railExt.setAttribute("aria-hidden", "true");
-  const railExtBar = document.createElement("div");
-  railExt.appendChild(railExtBar);
-  root.appendChild(railExt);
-  const TILE = 256; // the brushed texture repeats every 256px along the rail
-
-  function buildRailTile() {
-    const c = document.createElement("canvas");
-    c.width = Math.round(RAIL_W * dpr);
-    c.height = Math.round(TILE * dpr);
-    const g = c.getContext("2d")!;
-    g.scale(dpr, dpr);
-    drawRail({ x: RAIL_W / 2, y: TILE }, -Math.PI / 2, TILE, g, false);
-    railExtBar.style.width = `${RAIL_W}px`;
-    railExtBar.style.backgroundImage = `url(${c.toDataURL()})`;
-    railExtBar.style.backgroundSize = `${RAIL_W}px ${TILE}px`;
-  }
-
-  function placeRailExt(p: Pt) {
-    railExtBar.style.transform = `translateX(${p.x - RAIL_W / 2}px)`;
-    // keep the brushed texture continuous across the seam at the top of the page
-    railExtBar.style.backgroundPositionY = `${(railExt.clientHeight + p.y) % TILE}px`;
-  }
-
   function drawMachine(p: Pt, on: boolean, pierce: number) {
     headPos = p;
     syncObstacles();
-    placeRailExt(p);
     // Light comes from the top-left, so everything casts down-right.
     // ── Two aluminium extrusions meeting at the carriage: one up, one right ──
     drawRail(p, -Math.PI / 2, p.y + 60); // vertical arm, up and off the top
