@@ -18,7 +18,6 @@ const shareTitle = "Ben Koppe • thekoppe.com";
 const description =
   "Software engineer in the Bay Area, working at Luminary as a Sutter Hill Ventures Codepoint Fellow.";
 const pageUrl = new URL("/", Astro.site);
-const shareImage = new URL("/og.jpg", Astro.site);
 
 const links = {
   email: "mailto:ben@thekoppe.com",
@@ -134,14 +133,7 @@ const socials = [
     <meta property="og:title" content={shareTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={pageUrl} />
-    <meta property="og:image" content={shareImage} />
-    <meta property="og:image:width" content="2400" />
-    <meta property="og:image:height" content="1260" />
-    <meta
-      property="og:image:alt"
-      content="Ben Koppe, laser-cut out of a wooden page, with the cutter parked beside it"
-    />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
     <meta name="twitter:creator" content="@benkoppe9" />
     <meta name="color-scheme" content="light" />
     <meta name="darkreader-lock" />
