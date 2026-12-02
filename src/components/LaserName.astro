@@ -1,15 +1,11 @@
 ---
-/**
- * The name, laser-cut out of the page and signed. The artwork is built here at build time;
- * only its outlines and the signature stroke ship to the browser.
- */
 import { cutArtwork } from "../laser/artwork";
+import type { DesignPoint } from "../laser/signature";
 
 interface Props {
   name: string;
   font?: string;
-  /** Cut beside the name in one continuous line, e.g. KOPPE from ../laser/signature. */
-  signature?: [number, number][];
+  signature?: DesignPoint[];
 }
 
 const { name, font = "src/assets/fonts/DMSerifDisplay-Regular.ttf", signature } = Astro.props;
@@ -21,7 +17,6 @@ const { w, h, glyphs, sig } = data;
   <div class="laser-col">
     <h1 class="laser-slot" data-laser-slot style={`aspect-ratio: ${w} / ${h}`}>
       <span class="sr-only">{name}</span>
-      <!-- Static fallback (no JS): the finished cut-out. -->
       <svg class="laser-static" viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
         <path d={glyphs.flat().join("")} fill-rule="evenodd"></path>
         {sig.length > 0 && (
@@ -30,7 +25,6 @@ const { w, h, glyphs, sig } = data;
       </svg>
     </h1>
   </div>
-  <!-- Shown under the parked laser head once the first cut is done. -->
   <button
     type="button"
     class="laser-replay"
@@ -53,12 +47,11 @@ const { w, h, glyphs, sig } = data;
 
 <style>
   .laser {
-    /* 1 = freshly cut, 0 = healed back to blank wood (replay drives this). */
+    /* 1 is freshly cut, 0 is healed back to blank wood. */
     --laser-heal: 1;
     position: relative;
     padding: clamp(4rem, 12vh, 8rem) 0 clamp(2rem, 6vh, 3.5rem);
-    /* Clip sideways (rails run off the right edge) but let the machine's
-       shadows spill below the header. */
+    /* The rails run off the right edge, but the machine's shadows spill below. */
     overflow-x: clip;
     overflow-y: visible;
   }
@@ -69,7 +62,6 @@ const { w, h, glyphs, sig } = data;
     height: 100%;
     pointer-events: none;
   }
-  /* The machine sits above everything, including the fallen letters (z-index 50). */
   .laser :global(.laser-fx) {
     z-index: 51;
   }
@@ -82,7 +74,7 @@ const { w, h, glyphs, sig } = data;
     filter: blur(2.5px);
   }
   .laser-replay {
-    /* Below the machine's layer (z-index 51), so the rails pass over it. */
+    /* Below the machine's layer, so the rails pass over it. */
     position: absolute;
     width: 1.75rem;
     height: 1.75rem;
@@ -93,7 +85,6 @@ const { w, h, glyphs, sig } = data;
     background: none;
     color: var(--muted);
     cursor: pointer;
-    /* Hidden (and out of the tab order) until the first cut is done. */
     opacity: 0;
     visibility: hidden;
     transition:
@@ -143,11 +134,10 @@ const { w, h, glyphs, sig } = data;
     display: block;
     width: 100%;
     height: 100%;
-    overflow: visible; /* the signature's descenders dip below the name's box */
+    overflow: visible;
     fill: var(--under);
     color: var(--under);
   }
-  /* With JS the canvases take over. */
   :global(.js) .laser-static {
     visibility: hidden;
   }

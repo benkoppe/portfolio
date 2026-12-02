@@ -3,7 +3,7 @@
  * (which contours are letter bodies and which are their counters), the pieces that fall out,
  * the signature stroke and where the machine rests when it's done.
  */
-import type { LaserData } from "./artwork";
+import type { LaserData } from "./data";
 import { clamp, dist, pointInPolygon, type Pt, type Rect } from "./geometry";
 import { CARRIAGE_H } from "./machine";
 
