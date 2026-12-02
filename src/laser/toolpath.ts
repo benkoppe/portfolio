@@ -26,17 +26,17 @@ export interface Toolpath {
   step(prevTime: number, time: number, trailWindow: number): ToolpathStep;
 }
 
-/** A point along a cut or score stroke with its move-local time in `[0, duration]`. */
-interface TimedPoint extends Point {
-  t: number;
+interface Segment {
+  to: Point;
+  duration: number;
 }
 
 type Move =
   | { kind: "dwell"; duration: number }
   | { kind: "travel"; duration: number; to: Point }
   | { kind: "pierce"; duration: number }
-  | { kind: "cut"; duration: number; points: TimedPoint[]; frees?: Piece }
-  | { kind: "score"; duration: number; points: TimedPoint[] };
+  | { kind: "cut"; duration: number; segments: Segment[]; frees?: Piece }
+  | { kind: "score"; duration: number; segments: Segment[] };
 
 const FEED_PX_S: Record<BurnKind, number> = { cut: 820, score: 1500 };
 const CORNER_SLOWDOWN: Record<BurnKind, number> = { cut: 0.72, score: 0.45 };
@@ -94,12 +94,11 @@ export function planToolpath(sheet: Sheet, park: Point): Toolpath {
     moves.push({ kind: "pierce", duration: pierceDur });
     totalDuration += pierceDur;
 
-    const timedPoints = schedulePoints(stroke.points, stroke.kind);
-    const burnDur = timedPoints[timedPoints.length - 1].t;
+    const { segments, duration: burnDur } = buildSegments(stroke.points, stroke.kind);
     if (stroke.kind === "cut") {
-      moves.push({ kind: "cut", duration: burnDur, points: timedPoints, frees: stroke.frees });
+      moves.push({ kind: "cut", duration: burnDur, segments, frees: stroke.frees });
     } else {
-      moves.push({ kind: "score", duration: burnDur, points: timedPoints });
+      moves.push({ kind: "score", duration: burnDur, segments });
     }
     totalDuration += burnDur;
     cursor = stroke.points[stroke.points.length - 1];
@@ -150,7 +149,7 @@ function evaluateMoves(
           break;
         case "cut":
         case "score":
-          pose = { at: sampleAt(move.points, localTime).point, firing: true, pierce: 0 };
+          pose = { at: pointAlong(pos, move.segments, localTime), firing: true, pierce: 0 };
           break;
       }
     }
@@ -159,25 +158,26 @@ function evaluateMoves(
       const burnFrom = clamp(prevTime - start, 0, move.duration);
       const burnTo = clamp(time - start, 0, move.duration);
       if (burnTo > burnFrom) {
-        burned.push({ kind: move.kind, points: sweep(move.points, burnFrom, burnTo) });
+        burned.push({ kind: move.kind, points: sliceSegments(pos, move.segments, burnFrom, burnTo) });
       }
       if (move.kind === "cut" && move.frees && prevTime < end && end <= time) {
         freed.push(move.frees);
       }
       if (time >= start && time - trailWindow <= end) {
-        const trailFrom = Math.max(0, time - start - trailWindow);
-        const trailTo = Math.min(time - start, move.duration);
+        const localNow = time - start;
+        const trailFrom = Math.max(0, localNow - trailWindow);
+        const trailTo = Math.min(localNow, move.duration);
         if (trailTo > trailFrom) {
           trails.push(
-            sweep(move.points, trailFrom, trailTo).map((p) => ({
+            sliceSegments(pos, move.segments, trailFrom, trailTo).map((p) => ({
               x: p.x,
               y: p.y,
-              heat: 1 - clamp((time - (start + p.t)) / trailWindow, 0, 1),
+              heat: 1 - clamp((localNow - p.elapsed) / trailWindow, 0, 1),
             })),
           );
         }
       }
-      pos = move.points[move.points.length - 1];
+      pos = move.segments[move.segments.length - 1]?.to ?? pos;
     } else if (move.kind === "travel") {
       pos = move.to;
     }
@@ -209,35 +209,53 @@ function findNearestStart(
   return { contourIndex, pointIndex };
 }
 
-/** Extracts the slice of a move-local timed path between `[from, to]`, with interpolated ends. */
-function sweep(points: readonly TimedPoint[], from: number, to: number): TimedPoint[] {
-  const start = sampleAt(points, from);
-  const end = sampleAt(points, to);
-  const slice: TimedPoint[] = [{ ...start.point, t: from }];
-  for (let i = start.index + 1; i <= end.index; i++) slice.push(points[i]);
-  slice.push({ ...end.point, t: to });
-  return slice;
-}
-
-/** Binary-searches the point reached at move-local `time` and the sample index just before it. */
-function sampleAt(points: readonly TimedPoint[], time: number): { point: Point; index: number } {
-  const clamped = clamp(time, 0, points[points.length - 1].t);
-  let lo = 0;
-  let hi = points.length - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (points[mid].t <= clamped) lo = mid;
-    else hi = mid;
+function pointAlong(start: Point, segments: readonly Segment[], time: number): Point {
+  let pos = start;
+  let remaining = Math.max(0, time);
+  for (const seg of segments) {
+    if (remaining <= seg.duration) {
+      return lerp(pos, seg.to, seg.duration > 0 ? remaining / seg.duration : 1);
+    }
+    remaining -= seg.duration;
+    pos = seg.to;
   }
-  const span = points[hi].t - points[lo].t || 1;
-  return {
-    point: lerp(points[lo], points[hi], clamp((clamped - points[lo].t) / span, 0, 1)),
-    index: lo,
-  };
+  return pos;
 }
 
-/** Assigns move-local timestamps `0..duration` to each point, easing feed rate into corners. */
-function schedulePoints(points: readonly Point[], kind: BurnKind): TimedPoint[] {
+/** Extracts the polyline covered between move-local times `[from, to]`, with interpolated ends. */
+function sliceSegments(
+  start: Point,
+  segments: readonly Segment[],
+  from: number,
+  to: number,
+): { x: number; y: number; elapsed: number }[] {
+  const out: { x: number; y: number; elapsed: number }[] = [];
+  let pos = start;
+  let elapsed = 0;
+
+  for (const seg of segments) {
+    const segEnd = elapsed + seg.duration;
+    if (segEnd > from && elapsed < to) {
+      if (!out.length) {
+        const u = seg.duration > 0 ? clamp((from - elapsed) / seg.duration, 0, 1) : 0;
+        out.push({ ...lerp(pos, seg.to, u), elapsed: from });
+      }
+      if (segEnd <= to) {
+        out.push({ x: seg.to.x, y: seg.to.y, elapsed: segEnd });
+      } else {
+        const u = seg.duration > 0 ? clamp((to - elapsed) / seg.duration, 0, 1) : 1;
+        out.push({ ...lerp(pos, seg.to, u), elapsed: to });
+        break;
+      }
+    }
+    elapsed = segEnd;
+    pos = seg.to;
+  }
+  return out;
+}
+
+/** Builds per-segment durations (`distance / speed`), easing feed rate down into corners. */
+function buildSegments(points: readonly Point[], kind: BurnKind): { segments: Segment[]; duration: number } {
   const closed = kind === "cut";
   const feed = FEED_PX_S[kind];
   const slowdown = CORNER_SLOWDOWN[kind];
@@ -259,7 +277,8 @@ function schedulePoints(points: readonly Point[], kind: BurnKind): TimedPoint[] 
     cornerFactors.push(1 - slowdown * smoothstep(0.2, 1.7, angle));
   }
 
-  const timed: TimedPoint[] = [{ x: points[0].x, y: points[0].y, t: 0 }];
+  const segments: Segment[] = [];
+  let duration = 0;
   for (let i = 1; i < points.length; i++) {
     let sum = 0;
     let count = 0;
@@ -276,8 +295,9 @@ function schedulePoints(points: readonly Point[], kind: BurnKind): TimedPoint[] 
         count++;
       }
     }
-    const nextTime = timed[i - 1].t + dist(points[i - 1], points[i]) / (feed * (sum / count));
-    timed.push({ x: points[i].x, y: points[i].y, t: nextTime });
+    const segDur = dist(points[i - 1], points[i]) / (feed * (sum / count));
+    segments.push({ to: points[i], duration: segDur });
+    duration += segDur;
   }
-  return timed;
+  return { segments, duration };
 }
