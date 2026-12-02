@@ -71,14 +71,22 @@ const RESET = 0.9; // replay: letters fly back into their holes while the head r
 const SCORCH_OPACITY = 0.24; // matches .laser-scorch in LaserName.astro
 const RAIL_W = 22; // aluminium extrusion width
 const FX_BLEED = 160; // px the machine layer extends below the header (room for shadows)
-const CARRIAGE_W = 54;
+// Carriage plate, relative to the head: it extends right along the rail to carry a nameplate.
+const CARRIAGE_L = 27;
+const CARRIAGE_R = 91;
 const CARRIAGE_H = 48;
+const LABEL = "KOPPE INC.";
+const LIFT = 0.9; // seconds for the machine to lift off the sheet when done
+const LIFT_SCALE = 1.75; // how much bigger it looks once lifted (less on narrow screens)
 const SAMPLE_PX = 1.5; // contour sampling resolution in CSS px
 const DPR_CAP = 2;
 
 const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
-const easeIn = (x: number) => x * x * x;
+/** Eases out with a small overshoot, then settles. */
+const easeOutBack = (x: number) => {
+  const c1 = 1.25, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+};
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const smoothstep = (a: number, b: number, x: number) => {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -148,6 +156,9 @@ export function initLaser(root: HTMLElement) {
   let parkA: Pt = { x: 0, y: 0 };
   let startA: Pt = { x: 0, y: 0 }; // first cut point, where each run begins
   let headPos: Pt = { x: 0, y: 0 }; // where the machine was last drawn
+  let lift = 0; // 0 = on the sheet, 1 = lifted towards the viewer (can overshoot slightly)
+  let liftScale = LIFT_SCALE;
+  let outroEnd = 0; // when the head is back at rest and the lift begins
   let particles: Particle[] = [];
   let raf = 0;
   let start = 0;
@@ -227,6 +238,9 @@ export function initLaser(root: HTMLElement) {
       y: oy + sb.height * 0.55,
     };
 
+    // Lifted, the carriage grows about the head; keep its nameplate on screen.
+    liftScale = clamp((W - 10 - parkA.x) / CARRIAGE_R, 1.15, LIFT_SCALE);
+
     plan();
   }
 
@@ -302,7 +316,8 @@ export function initLaser(root: HTMLElement) {
     // Return to rest beside the name.
     segs.push({ kind: "travel", t0: t, dur: OUTRO, a: pos, b: parkA, ease: easeInOut });
     t += OUTRO;
-    total = t;
+    outroEnd = t;
+    total = t + LIFT; // then it lifts off the sheet
   }
 
   // ── Drawing helpers ──────────────────────────────────────────────────────
@@ -498,7 +513,8 @@ export function initLaser(root: HTMLElement) {
       fx.fill();
     }
 
-    drawMachine(p, on, head.pierce);
+    const l = t > outroEnd ? easeOutBack(clamp((t - outroEnd) / LIFT, 0, 1)) : 0;
+    drawMachine(p, on, head.pierce, l);
   }
 
   /** Brushed-aluminium texture, generated once. */
@@ -531,10 +547,7 @@ export function initLaser(root: HTMLElement) {
     fx.rotate(angle);
     // shadow offsets are in screen space, so the light stays consistent
     fx.save();
-    fx.shadowColor = "rgba(45,35,25,0.20)";
-    fx.shadowBlur = 24;
-    fx.shadowOffsetX = 12;
-    fx.shadowOffsetY = 18;
+    liftShadow(0.2, 24, 12, 18);
     fx.fillStyle = "#d4d2cd";
     fx.fillRect(0, -bh / 2, len, bh);
     fx.restore();
@@ -568,9 +581,10 @@ export function initLaser(root: HTMLElement) {
     if (!done) return physics.setObstacles([]);
     const rb = root.getBoundingClientRect();
     const p = { x: headPos.x + rb.left, y: headPos.y + rb.top };
-    const rail = RAIL_W / 2;
+    const sc = machineScale();
+    const rail = (RAIL_W / 2) * sc;
     physics.setObstacles([
-      { x0: p.x - CARRIAGE_W / 2, y0: p.y - CARRIAGE_H / 2, x1: p.x + CARRIAGE_W / 2, y1: p.y + CARRIAGE_H / 2 },
+      { x0: p.x - CARRIAGE_L * sc, y0: p.y - (CARRIAGE_H / 2) * sc, x1: p.x + CARRIAGE_R * sc, y1: p.y + (CARRIAGE_H / 2) * sc },
       // The rails run on forever (up and to the right), so the whole quadrant they enclose
       // is unreachable: one solid region from the vertical rail rightwards, from the
       // horizontal rail upwards without limit. Nothing can be thrown over into the corner,
@@ -579,22 +593,42 @@ export function initLaser(root: HTMLElement) {
     ]);
   }
 
-  function drawMachine(p: Pt, on: boolean, pierce: number) {
+  /** Apparent size of the machine: it grows as it lifts towards the viewer. */
+  const machineScale = () => 1 + (liftScale - 1) * lift;
+
+  /**
+   * Shadow for a machine part. The higher it's lifted, the further and softer its shadow
+   * falls (light from the top-left). Shadow offsets ignore the canvas transform, so they
+   * stay consistent while the machine is scaled.
+   */
+  function liftShadow(alpha: number, blur: number, ox: number, oy: number) {
+    const k = 1 + 1.8 * Math.max(0, lift);
+    fx.shadowColor = `rgba(40,30,20,${(alpha * (1 - 0.3 * Math.min(1, lift))).toFixed(3)})`;
+    fx.shadowBlur = blur * k;
+    fx.shadowOffsetX = ox * k;
+    fx.shadowOffsetY = oy * k;
+  }
+
+  function drawMachine(p: Pt, on: boolean, pierce: number, lifted = 0) {
     headPos = p;
+    lift = lifted;
     syncObstacles();
+    // Lifting = scaling about the head (it rises straight up towards the viewer).
+    const sc = machineScale();
+    fx.save();
+    fx.translate(p.x, p.y);
+    fx.scale(sc, sc);
+    fx.translate(-p.x, -p.y);
     // Light comes from the top-left, so everything casts down-right.
     // ── Two aluminium extrusions meeting at the carriage: one up, one right ──
-    drawRail(p, -Math.PI / 2, p.y + 60); // vertical arm, up and off the top
-    drawRail(p, 0, W - p.x + 60); // horizontal arm, out to the right
+    drawRail(p, -Math.PI / 2, (p.y + 60) / sc); // vertical arm, up and off the top
+    drawRail(p, 0, (W - p.x + 60) / sc); // horizontal arm, out to the right
 
-    // ── Carriage plate riding on the gantry ──
-    const cw = CARRIAGE_W, ch = CARRIAGE_H;
-    const cx = p.x - cw / 2, cy = p.y - ch / 2;
+    // ── Carriage plate riding on the gantry, with a nameplate section ──
+    const cw = CARRIAGE_L + CARRIAGE_R, ch = CARRIAGE_H;
+    const cx = p.x - CARRIAGE_L, cy = p.y - ch / 2;
     fx.save();
-    fx.shadowColor = "rgba(40,30,20,0.28)";
-    fx.shadowBlur = 14;
-    fx.shadowOffsetX = 7;
-    fx.shadowOffsetY = 11;
+    liftShadow(0.28, 14, 7, 11);
     fx.fillStyle = "#dddbd6";
     fx.beginPath();
     fx.roundRect(cx, cy, cw, ch, 4);
@@ -644,13 +678,28 @@ export function initLaser(root: HTMLElement) {
       fx.fill();
     }
 
+    // Nameplate: a machined recess line, then engraved lettering.
+    const lx = p.x + CARRIAGE_L - 3;
+    fx.fillStyle = "rgba(0,0,0,0.22)";
+    fx.fillRect(lx, cy + 5, 0.75, ch - 10);
+    fx.fillStyle = "rgba(255,255,255,0.7)";
+    fx.fillRect(lx + 0.75, cy + 5, 0.75, ch - 10);
+    const tx = (lx + cx + cw - 4) / 2;
+    fx.save();
+    fx.font = '700 7.5px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+    fx.textAlign = "center";
+    fx.textBaseline = "middle";
+    if ("letterSpacing" in fx) (fx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "1.1px";
+    fx.fillStyle = "rgba(255,255,255,0.75)"; // lit lower edge of the engraving
+    fx.fillText(LABEL, tx, p.y + 0.6);
+    fx.fillStyle = "rgba(40,36,32,0.82)";
+    fx.fillText(LABEL, tx, p.y);
+    fx.restore();
+
     // ── Laser head: black anodised tube with a brass nozzle ──
     const R = 15;
     fx.save();
-    fx.shadowColor = "rgba(30,20,10,0.38)";
-    fx.shadowBlur = 12;
-    fx.shadowOffsetX = 10;
-    fx.shadowOffsetY = 15;
+    liftShadow(0.38, 12, 10, 15);
     const hg = fx.createRadialGradient(p.x - 5, p.y - 6, 1, p.x, p.y, R);
     hg.addColorStop(0, "#4d4c4a");
     hg.addColorStop(0.7, "#262524");
@@ -711,6 +760,7 @@ export function initLaser(root: HTMLElement) {
       fx.fill();
       fx.restore();
     }
+    fx.restore(); // machine scale
   }
 
   // ── Loop ────────────────────────────────────────────────────────────────
@@ -741,7 +791,7 @@ export function initLaser(root: HTMLElement) {
     done = true;
     particles = [];
     fx.clearRect(0, 0, W, H + FX_BLEED);
-    drawMachine(parkA, false, 0); // the machine stays, parked beside the name
+    drawMachine(parkA, false, 0, 1); // parked beside the name, lifted off the sheet
     root.classList.add("laser-done");
   }
 
@@ -761,7 +811,7 @@ export function initLaser(root: HTMLElement) {
     root.classList.remove("laser-done");
     root.classList.add("laser-ready");
     if (reduced) return renderFinal();
-    drawMachine(startA, false, 0); // no blank frame before the first tick
+    drawMachine(startA, false, 0, 0); // no blank frame before the first tick
     start = performance.now();
     lastT = 0;
     raf = requestAnimationFrame(frame);
@@ -801,6 +851,7 @@ export function initLaser(root: HTMLElement) {
       return { x: rb.left, y: rb.top };
     });
     const from = headPos;
+    const fromLift = lift; // it settles back down onto the sheet on the way
     const t0 = performance.now();
     const step = (now: number) => {
       const a = clamp((now - t0) / 1000 / slow / RESET, 0, 1);
@@ -810,7 +861,7 @@ export function initLaser(root: HTMLElement) {
       const heal = 1 - smoothstep(HOME_FLIGHT, 1, a);
       underC.style.opacity = kerfC.style.opacity = String(heal);
       scorchC.style.opacity = String(SCORCH_OPACITY * heal);
-      drawMachine({ x: from.x + (startA.x - from.x) * e, y: from.y + (startA.y - from.y) * e }, false, 0);
+      drawMachine({ x: from.x + (startA.x - from.x) * e, y: from.y + (startA.y - from.y) * e }, false, 0, fromLift * (1 - e));
       if (a < 1) raf = requestAnimationFrame(step);
       else {
         physics.clear();
