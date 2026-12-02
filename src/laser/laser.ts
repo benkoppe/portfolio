@@ -173,7 +173,7 @@ export function initLaser(root: HTMLElement) {
     }
     for (const piece of freed) {
       punch(piece);
-      physics.add(piece.path, piece.bbox, viewportOrigin(), sheet.bodyStep);
+      physics.add(piece, viewportOrigin(), sheet.bodyStep);
     }
     fx.frame(path, t, Math.max(0, t - last));
     if (t < path.duration) raf = requestAnimationFrame(cutFrame);

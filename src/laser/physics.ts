@@ -6,74 +6,88 @@
 import { context2d } from "./canvas";
 import { clamp, type Pt, type Rect } from "./geometry";
 
-interface Circle {
-  x: number;
-  y: number;
+/** A piece of the sheet, relative to the origin it is added with. */
+export interface Cutout {
+  path: Path2D;
+  bbox: Rect;
+}
+
+/** Fixed once a body is built. Everything is in the body's local frame, centred on its mass. */
+interface Shape {
+  readonly path: Path2D;
+  readonly radius: number;
+  readonly circles: readonly Pt[];
+  readonly hash: ReadonlyMap<number, readonly number[]>;
+  readonly cell: number;
+  readonly bound: number;
+  readonly invMass: number;
+  readonly invInertia: number;
 }
 
 interface Body {
+  readonly shape: Shape;
+  /** Where the piece was cut from, relative to the origin passed to `add`. */
+  readonly home: Pt;
   x: number;
   y: number;
   angle: number;
   vx: number;
   vy: number;
   spin: number;
-  invMass: number;
-  invInertia: number;
-  radius: number;
-  circles: Circle[];
-  hash: Map<number, number[]>;
-  cell: number;
-  bound: number;
-  path: Path2D;
   asleep: boolean;
   stillTime: number;
   /** Passes through obstacles until clear of them, since pieces are born under the head. */
   ghost: boolean;
-  /** Where the piece was cut from, relative to the origin passed to `add`. */
-  homeX: number;
-  homeY: number;
+}
+
+interface Placement {
+  x: number;
+  y: number;
+  angle: number;
+}
+
+/** One body's part in a contact. A static side, a wall or obstacle, has no body and no give. */
+interface ContactSide {
+  readonly body: Body | null;
+  /** From the body's centre to the contact point. */
+  readonly offset: Pt;
+  readonly invMass: number;
+  readonly invInertia: number;
+}
+
+interface BodySide extends ContactSide {
+  readonly body: Body;
 }
 
 interface Contact {
-  a: Body;
-  b: Body | null;
-  nx: number;
-  ny: number;
-  rax: number;
-  ray: number;
-  rbx: number;
-  rby: number;
-  imA: number;
-  iiA: number;
-  imB: number;
-  iiB: number;
-  normalMass: number;
-  tangentMass: number;
+  readonly a: BodySide;
+  readonly b: ContactSide;
+  /** Points from b towards a. */
+  readonly normal: Pt;
+  readonly normalMass: number;
+  readonly tangentMass: number;
+  readonly bias: number;
   normalImpulse: number;
   tangentImpulse: number;
-  bias: number;
 }
 
 interface Drag {
-  body: Body;
-  anchorX: number;
-  anchorY: number;
-  targetX: number;
-  targetY: number;
-  pointerId: number;
+  readonly body: Body;
+  /** The grabbed point, in the body's local frame. */
+  readonly anchor: Pt;
+  readonly pointerId: number;
+  target: Pt;
 }
 
 interface Homing {
-  start: number;
-  dur: number;
-  origin: () => Pt;
-  from: Map<Body, { x: number; y: number; angle: number }>;
+  readonly start: number;
+  readonly dur: number;
+  readonly origin: () => Pt;
+  readonly from: ReadonlyMap<Body, Placement>;
 }
 
 export interface Physics {
-  /** `path` and `bbox` are relative to `origin`, in viewport px. */
-  add(path: Path2D, bbox: Rect, origin: Pt, step: number): void;
+  add(cutout: Cutout, origin: Pt, step: number): void;
   /** Flies every piece back to its hole over `ms`. `origin` is re-read since the page may scroll. */
   home(ms: number, origin: () => Pt): void;
   clear(): void;
@@ -115,6 +129,22 @@ const FACE_NORMALS: [number, number][] = [
   [0, 1],
 ];
 
+const STATIC_SIDE: ContactSide = { body: null, offset: { x: 0, y: 0 }, invMass: 0, invInertia: 0 };
+
+function bodySide(body: Body, px: number, py: number): BodySide {
+  return {
+    body,
+    offset: { x: px - body.x, y: py - body.y },
+    invMass: body.asleep ? 0 : body.shape.invMass,
+    invInertia: body.asleep ? 0 : body.shape.invInertia,
+  };
+}
+
+function pointVelocity({ body, offset }: ContactSide): Pt {
+  if (!body) return { x: 0, y: 0 };
+  return { x: body.vx - body.spin * offset.y, y: body.vy + body.spin * offset.x };
+}
+
 const key = (ix: number, iy: number) => (ix + 2048) * 4096 + (iy + 2048);
 
 export function createPhysics(colors: { fill: string; edge: string }): Physics {
@@ -143,7 +173,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     cv.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     for (const b of bodies) {
-      b.x = clamp(b.x, b.bound * 0.3, Math.max(b.bound * 0.3, width - b.bound * 0.3));
+      b.x = clamp(b.x, b.shape.bound * 0.3, Math.max(b.shape.bound * 0.3, width - b.shape.bound * 0.3));
       wake(b);
     }
     render(performance.now());
@@ -157,7 +187,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     b.stillTime = 0;
   }
 
-  function add(path: Path2D, bb: Rect, origin: Pt, step: number) {
+  function add({ path, bbox: bb }: Cutout, origin: Pt, step: number) {
     const inside = (x: number, y: number) => hit.isPointInPath(path, x, y, "evenodd");
     const all: { x: number; y: number; band: boolean }[] = [];
     for (let y = bb.y0 + step / 2; y < bb.y1; y += step) {
@@ -199,25 +229,26 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     local.addPath(path, new DOMMatrix().translate(-cx, -cy));
 
     bodies.push({
+      shape: {
+        path: local,
+        radius: r,
+        circles,
+        hash,
+        cell,
+        bound,
+        invMass: 1 / mass,
+        invInertia: 1 / inertia,
+      },
+      home: { x: cx, y: cy },
       x: cx + origin.x,
       y: cy + origin.y,
       angle: 0,
       vx: (Math.random() - 0.5) * 70,
       vy: -90 - Math.random() * 70,
       spin: (Math.random() - 0.5) * 2.2,
-      invMass: 1 / mass,
-      invInertia: 1 / inertia,
-      radius: r,
-      circles,
-      hash,
-      cell,
-      bound,
-      path: local,
       asleep: false,
       stillTime: 0,
       ghost: true,
-      homeX: cx,
-      homeY: cy,
     });
     kick();
   }
@@ -233,57 +264,40 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     pen: number,
     dt: number,
   ) {
-    const imA = a.asleep ? 0 : a.invMass;
-    const iiA = a.asleep ? 0 : a.invInertia;
-    const imB = !b || b.asleep ? 0 : b.invMass;
-    const iiB = !b || b.asleep ? 0 : b.invInertia;
-    const rax = px - a.x;
-    const ray = py - a.y;
-    const rbx = b ? px - b.x : 0;
-    const rby = b ? py - b.y : 0;
-    const rnA = rax * ny - ray * nx;
-    const rnB = rbx * ny - rby * nx;
-    const kN = imA + imB + iiA * rnA * rnA + iiB * rnB * rnB;
+    const sa = bodySide(a, px, py);
+    const sb = b ? bodySide(b, px, py) : STATIC_SIDE;
+    const rnA = sa.offset.x * ny - sa.offset.y * nx;
+    const rnB = sb.offset.x * ny - sb.offset.y * nx;
+    const kN = sa.invMass + sb.invMass + sa.invInertia * rnA * rnA + sb.invInertia * rnB * rnB;
     if (kN <= 0) return;
     const tx = -ny;
     const ty = nx;
-    const rtA = rax * ty - ray * tx;
-    const rtB = rbx * ty - rby * tx;
-    const kT = imA + imB + iiA * rtA * rtA + iiB * rtB * rtB;
-    const vax = a.vx - a.spin * ray;
-    const vay = a.vy + a.spin * rax;
-    const vbx = b ? b.vx - b.spin * rby : 0;
-    const vby = b ? b.vy + b.spin * rbx : 0;
-    const vn = (vax - vbx) * nx + (vay - vby) * ny;
+    const rtA = sa.offset.x * ty - sa.offset.y * tx;
+    const rtB = sb.offset.x * ty - sb.offset.y * tx;
+    const kT = sa.invMass + sb.invMass + sa.invInertia * rtA * rtA + sb.invInertia * rtB * rtB;
+    const va = pointVelocity(sa);
+    const vb = pointVelocity(sb);
+    const vn = (va.x - vb.x) * nx + (va.y - vb.y) * ny;
     const bias =
       Math.min(MAX_BIAS, (Math.max(0, pen - SLOP) * BETA) / dt) + (vn < -80 ? -RESTITUTION * vn : 0);
     cs.push({
-      a,
-      b,
-      nx,
-      ny,
-      rax,
-      ray,
-      rbx,
-      rby,
-      imA,
-      iiA,
-      imB,
-      iiB,
+      a: sa,
+      b: sb,
+      normal: { x: nx, y: ny },
       normalMass: 1 / kN,
       tangentMass: kT > 0 ? 1 / kT : 0,
+      bias,
       normalImpulse: 0,
       tangentImpulse: 0,
-      bias,
     });
   }
 
   function walls(b: Body, cs: Contact[], dt: number) {
     const c = Math.cos(b.angle);
     const s = Math.sin(b.angle);
-    const r = b.radius;
-    if (b.y + b.bound < height && b.x - b.bound > 0 && b.x + b.bound < width) return;
-    for (const p of b.circles) {
+    const r = b.shape.radius;
+    if (b.y + b.shape.bound < height && b.x - b.shape.bound > 0 && b.x + b.shape.bound < width) return;
+    for (const p of b.shape.circles) {
       const x = b.x + c * p.x - s * p.y;
       const y = b.y + s * p.x + c * p.y;
       if (y + r > height) contact(cs, b, null, 0, -1, x, y + r, y + r - height, dt);
@@ -293,7 +307,10 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
   }
 
   const nearRect = (b: Body, o: Rect) =>
-    b.x + b.bound > o.x0 && b.x - b.bound < o.x1 && b.y + b.bound > o.y0 && b.y - b.bound < o.y1;
+    b.x + b.shape.bound > o.x0 &&
+    b.x - b.shape.bound < o.x1 &&
+    b.y + b.shape.bound > o.y0 &&
+    b.y - b.shape.bound < o.y1;
 
   function boxes(b: Body, cs: Contact[], dt: number) {
     const near = obstacles.filter((o) => nearRect(b, o));
@@ -303,9 +320,9 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     }
     const c = Math.cos(b.angle);
     const s = Math.sin(b.angle);
-    const r = b.radius;
+    const r = b.shape.radius;
     let touching = false;
-    for (const p of b.circles) {
+    for (const p of b.shape.circles) {
       const x = b.x + c * p.x - s * p.y;
       const y = b.y + s * p.x + c * p.y;
       for (const o of near) {
@@ -338,31 +355,31 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
   }
 
   function pair(a: Body, b: Body, cs: Contact[], dt: number) {
-    if (Math.hypot(a.x - b.x, a.y - b.y) > a.bound + b.bound) return;
-    if (a.circles.length > b.circles.length) [a, b] = [b, a];
-    const speed = (q: Body) => Math.hypot(q.vx, q.vy) + Math.abs(q.spin) * q.bound;
+    if (Math.hypot(a.x - b.x, a.y - b.y) > a.shape.bound + b.shape.bound) return;
+    if (a.shape.circles.length > b.shape.circles.length) [a, b] = [b, a];
+    const speed = (q: Body) => Math.hypot(q.vx, q.vy) + Math.abs(q.spin) * q.shape.bound;
     if (a.asleep && !b.asleep && speed(b) > SLEEP_V * 2) wake(a);
     if (b.asleep && !a.asleep && speed(a) > SLEEP_V * 2) wake(b);
     const ca = Math.cos(a.angle);
     const sa = Math.sin(a.angle);
     const cb = Math.cos(b.angle);
     const sb = Math.sin(b.angle);
-    const rr = a.radius + b.radius;
-    for (const p of a.circles) {
+    const rr = a.shape.radius + b.shape.radius;
+    for (const p of a.shape.circles) {
       const wx = a.x + ca * p.x - sa * p.y;
       const wy = a.y + sa * p.x + ca * p.y;
       const dx = wx - b.x;
       const dy = wy - b.y;
       const lx = cb * dx + sb * dy;
       const ly = -sb * dx + cb * dy;
-      const ix = Math.floor(lx / b.cell);
-      const iy = Math.floor(ly / b.cell);
+      const ix = Math.floor(lx / b.shape.cell);
+      const iy = Math.floor(ly / b.shape.cell);
       for (let ox = -1; ox <= 1; ox++) {
         for (let oy = -1; oy <= 1; oy++) {
-          const list = b.hash.get(key(ix + ox, iy + oy));
+          const list = b.shape.hash.get(key(ix + ox, iy + oy));
           if (!list) continue;
           for (const i of list) {
-            const q = b.circles[i];
+            const q = b.shape.circles[i];
             const ex = lx - q.x;
             const ey = ly - q.y;
             const d2 = ex * ex + ey * ey;
@@ -377,8 +394,8 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
               b,
               nx,
               ny,
-              wx - nx * (a.radius - pen / 2),
-              wy - ny * (a.radius - pen / 2),
+              wx - nx * (a.shape.radius - pen / 2),
+              wy - ny * (a.shape.radius - pen / 2),
               pen,
               dt,
             );
@@ -389,34 +406,34 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
   }
 
   function solve(c: Contact) {
-    const { a, b } = c;
+    const { a, b, normal } = c;
     const apply = (px: number, py: number) => {
-      a.vx += px * c.imA;
-      a.vy += py * c.imA;
-      a.spin += c.iiA * (c.rax * py - c.ray * px);
-      if (b) {
-        b.vx -= px * c.imB;
-        b.vy -= py * c.imB;
-        b.spin -= c.iiB * (c.rbx * py - c.rby * px);
+      a.body.vx += px * a.invMass;
+      a.body.vy += py * a.invMass;
+      a.body.spin += a.invInertia * (a.offset.x * py - a.offset.y * px);
+      if (b.body) {
+        b.body.vx -= px * b.invMass;
+        b.body.vy -= py * b.invMass;
+        b.body.spin -= b.invInertia * (b.offset.x * py - b.offset.y * px);
       }
     };
-    const rel = (): [number, number] => {
-      const vx = a.vx - a.spin * c.ray - (b ? b.vx - b.spin * c.rby : 0);
-      const vy = a.vy + a.spin * c.rax - (b ? b.vy + b.spin * c.rbx : 0);
-      return [vx, vy];
+    const relativeVelocity = (): Pt => {
+      const va = pointVelocity(a);
+      const vb = pointVelocity(b);
+      return { x: va.x - vb.x, y: va.y - vb.y };
     };
-    let [vx, vy] = rel();
-    const vn = vx * c.nx + vy * c.ny;
+    let v = relativeVelocity();
+    const vn = v.x * normal.x + v.y * normal.y;
     let l = -(vn - c.bias) * c.normalMass;
     const old = c.normalImpulse;
     c.normalImpulse = Math.max(0, old + l);
     l = c.normalImpulse - old;
-    apply(l * c.nx, l * c.ny);
+    apply(l * normal.x, l * normal.y);
 
-    [vx, vy] = rel();
-    const tx = -c.ny;
-    const ty = c.nx;
-    const vt = vx * tx + vy * ty;
+    v = relativeVelocity();
+    const tx = -normal.y;
+    const ty = normal.x;
+    const vt = v.x * tx + v.y * ty;
     const max = FRICTION * c.normalImpulse;
     const oldT = c.tangentImpulse;
     c.tangentImpulse = clamp(oldT - vt * c.tangentMass, -max, max);
@@ -430,29 +447,29 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     wake(b);
     const c = Math.cos(b.angle);
     const s = Math.sin(b.angle);
-    const rx = c * drag.anchorX - s * drag.anchorY;
-    const ry = s * drag.anchorX + c * drag.anchorY;
-    const ex = b.x + rx - drag.targetX;
-    const ey = b.y + ry - drag.targetY;
+    const rx = c * drag.anchor.x - s * drag.anchor.y;
+    const ry = s * drag.anchor.x + c * drag.anchor.y;
+    const ex = b.x + rx - drag.target.x;
+    const ey = b.y + ry - drag.target.y;
     const vpx = b.vx - b.spin * ry;
     const vpy = b.vy + b.spin * rx;
-    const k11 = b.invMass + b.invInertia * ry * ry;
-    const k12 = -b.invInertia * rx * ry;
-    const k22 = b.invMass + b.invInertia * rx * rx;
+    const k11 = b.shape.invMass + b.shape.invInertia * ry * ry;
+    const k12 = -b.shape.invInertia * rx * ry;
+    const k22 = b.shape.invMass + b.shape.invInertia * rx * rx;
     const det = k11 * k22 - k12 * k12 || 1;
     const dvx = -vpx - (ex * GRAB_ERP) / dt;
     const dvy = -vpy - (ey * GRAB_ERP) / dt;
     let px = (k22 * dvx - k12 * dvy) / det;
     let py = (-k12 * dvx + k11 * dvy) / det;
-    const maxImp = (dt * 60000) / b.invMass;
+    const maxImp = (dt * 60000) / b.shape.invMass;
     const m = Math.hypot(px, py);
     if (m > maxImp) {
       px *= maxImp / m;
       py *= maxImp / m;
     }
-    b.vx += px * b.invMass;
-    b.vy += py * b.invMass;
-    b.spin += b.invInertia * (rx * py - ry * px);
+    b.vx += px * b.shape.invMass;
+    b.vy += py * b.shape.invMass;
+    b.spin += b.shape.invInertia * (rx * py - ry * px);
     b.spin *= 0.96;
   }
 
@@ -518,8 +535,8 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
       let edge = 1;
       const f = homing?.from.get(b);
       if (homing && f) {
-        x = f.x + (o.x + b.homeX - f.x) * e;
-        y = f.y + (o.y + b.homeY - f.y) * e;
+        x = f.x + (o.x + b.home.x - f.x) * e;
+        y = f.y + (o.y + b.home.y - f.y) * e;
         let da = (0 - f.angle) % (Math.PI * 2);
         if (da > Math.PI) da -= Math.PI * 2;
         if (da < -Math.PI) da += Math.PI * 2;
@@ -538,13 +555,13 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
       ctx.shadowOffsetX = k(2.5, 9);
       ctx.shadowOffsetY = k(4, 14);
       ctx.fillStyle = colors.fill;
-      ctx.fill(b.path, "evenodd");
+      ctx.fill(b.shape.path, "evenodd");
       ctx.shadowColor = "transparent";
       if (edge > 0) {
         ctx.globalAlpha = edge;
         ctx.lineWidth = 1.4;
         ctx.strokeStyle = colors.edge;
-        ctx.stroke(b.path);
+        ctx.stroke(b.shape.path);
       }
       ctx.restore();
     }
@@ -567,19 +584,20 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
     requestAnimationFrame(loop);
   }
 
-  function pick(x: number, y: number) {
+  function pick(x: number, y: number): { body: Body; anchor: Pt } | null {
     for (let i = bodies.length - 1; i >= 0; i--) {
       const b = bodies[i];
       const dx = x - b.x;
       const dy = y - b.y;
-      if (dx * dx + dy * dy > (b.bound + 8) ** 2) continue;
+      if (dx * dx + dy * dy > (b.shape.bound + 8) ** 2) continue;
       const c = Math.cos(b.angle);
       const s = Math.sin(b.angle);
       const lx = c * dx + s * dy;
       const ly = -s * dx + c * dy;
-      if (hit.isPointInPath(b.path, lx, ly, "evenodd")) return { b, lx, ly };
-      for (const q of b.circles)
-        if ((lx - q.x) ** 2 + (ly - q.y) ** 2 < (b.radius + 6) ** 2) return { b, lx, ly };
+      if (hit.isPointInPath(b.shape.path, lx, ly, "evenodd")) return { body: b, anchor: { x: lx, y: ly } };
+      for (const q of b.shape.circles)
+        if ((lx - q.x) ** 2 + (ly - q.y) ** 2 < (b.shape.radius + 6) ** 2)
+          return { body: b, anchor: { x: lx, y: ly } };
     }
     return null;
   }
@@ -592,14 +610,12 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
       if (!p) return;
       e.preventDefault();
       drag = {
-        body: p.b,
-        anchorX: p.lx,
-        anchorY: p.ly,
-        targetX: e.clientX,
-        targetY: e.clientY,
+        body: p.body,
+        anchor: p.anchor,
         pointerId: e.pointerId,
+        target: { x: e.clientX, y: e.clientY },
       };
-      bodies.push(...bodies.splice(bodies.indexOf(p.b), 1));
+      bodies.push(...bodies.splice(bodies.indexOf(p.body), 1));
       document.documentElement.classList.add("laser-dragging");
       kick();
     },
@@ -607,8 +623,7 @@ export function createPhysics(colors: { fill: string; edge: string }): Physics {
   );
   addEventListener("pointermove", (e) => {
     if (drag && e.pointerId === drag.pointerId) {
-      drag.targetX = e.clientX;
-      drag.targetY = e.clientY;
+      drag.target = { x: e.clientX, y: e.clientY };
       return;
     }
     if (e.pointerType === "mouse" && bodies.length && !homing) {
