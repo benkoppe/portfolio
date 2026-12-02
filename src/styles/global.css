@@ -39,7 +39,7 @@ body {
 }
 
 .lede {
-  margin: 0 0 3rem;
+  margin: 0 0 1rem;
   font-size: 1.125rem;
 }
 
@@ -88,22 +88,24 @@ a:hover {
 
 .socials {
   display: flex;
-  gap: 1.5rem;
+  justify-content: flex-end;
+  gap: 0.75rem;
   list-style: none;
-  margin: 0;
+  margin: 0 0 2.5rem;
   padding: 0;
 }
 .socials a {
   display: block;
-  color: #000;
-  transition: opacity 0.15s;
+  color: color-mix(in srgb, var(--ink) 45%, transparent);
+  transition: color 0.15s;
 }
-.socials a:hover {
-  opacity: 0.6;
+.socials a:hover,
+.socials a:focus-visible {
+  color: var(--ink);
 }
 .socials svg {
   display: block;
-  width: 1.375rem;
+  width: auto;
   height: 1.375rem;
   fill: currentColor;
 }
