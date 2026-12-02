@@ -13,6 +13,11 @@ export interface PhysicsOptions {
   signal: AbortSignal;
 }
 
+type Mode =
+  | { kind: "idle" }
+  | { kind: "running"; lastTimestamp: number }
+  | { kind: "homing"; snapshot: ReadonlyMap<Body, BodyPose> };
+
 export class Physics {
   private readonly world = new PhysicsWorld();
   private readonly ctx: CanvasRenderingContext2D;
@@ -20,9 +25,7 @@ export class Physics {
   private readonly requestFrame: () => void;
 
   private dpr = 1;
-  private running = false;
-  private lastTimestamp = 0;
-  private homingSnapshot: ReadonlyMap<Body, BodyPose> | null = null;
+  private mode: Mode = { kind: "idle" };
 
   constructor({ ctx, colors, requestFrame, signal }: PhysicsOptions) {
     this.ctx = ctx;
@@ -39,16 +42,13 @@ export class Physics {
   }
 
   frame(now: number) {
-    if (this.homingSnapshot) {
-      this.running = false;
-      return;
-    }
-    const dt = Math.max(0, Math.min(1 / 30, (now - this.lastTimestamp) / 1000));
-    this.lastTimestamp = now;
+    if (this.mode.kind !== "running") return;
+    const dt = Math.max(0, Math.min(1 / 30, (now - this.mode.lastTimestamp) / 1000));
+    this.mode.lastTimestamp = now;
     this.world.stepFrame(dt);
     this.paintBodies();
     if (this.world.isActive()) this.requestFrame();
-    else this.running = false;
+    else this.mode = { kind: "idle" };
   }
 
   add(cutout: Cutout, origin: Point, step: number) {
@@ -57,13 +57,12 @@ export class Physics {
 
   beginHoming() {
     this.world.cancelDrag();
-    this.clearCursor();
-    this.running = false;
-    this.homingSnapshot = this.world.bodies.length ? this.world.snapshotPoses() : null;
+    this.setCursor("default");
+    this.mode = { kind: "homing", snapshot: this.world.snapshotPoses() };
   }
 
   renderHoming(progress: number, homeFlight: number, origin: Point) {
-    if (!this.homingSnapshot) return;
+    if (this.mode.kind !== "homing" || !this.world.bodies.length) return;
     this.ctx.clearRect(0, 0, this.world.width, this.world.height);
 
     const clamped = clamp(progress, 0, 1);
@@ -71,7 +70,7 @@ export class Physics {
     const edgeAlpha = clamped < homeFlight ? 1 : (1 - clamped) / (1 - homeFlight);
 
     for (const body of this.world.bodies) {
-      const start = this.homingSnapshot.get(body) ?? body;
+      const start = this.mode.snapshot.get(body) ?? body;
       const x = start.x + (origin.x + body.home.x - start.x) * flightEase;
       const y = start.y + (origin.y + body.home.y - start.y) * flightEase;
       const angle = start.angle + shortestAngleDelta(start.angle, 0) * flightEase;
@@ -81,9 +80,8 @@ export class Physics {
 
   clear() {
     this.world.clear();
-    this.homingSnapshot = null;
-    this.running = false;
-    this.clearCursor();
+    this.mode = { kind: "idle" };
+    this.setCursor("default");
     this.ctx.clearRect(0, 0, this.world.width, this.world.height);
   }
 
@@ -92,9 +90,8 @@ export class Physics {
   }
 
   private kick() {
-    if (this.running || this.homingSnapshot) return;
-    this.running = true;
-    this.lastTimestamp = performance.now();
+    if (this.mode.kind !== "idle") return;
+    this.mode = { kind: "running", lastTimestamp: performance.now() };
     this.requestFrame();
   }
 
@@ -104,19 +101,20 @@ export class Physics {
     this.dpr = cappedDpr();
     sizeCanvas(this.ctx, width, height, this.dpr);
     this.world.resize(width, height);
-    if (!this.homingSnapshot) {
+    if (this.mode.kind !== "homing") {
       this.paintBodies();
-      this.kick();
+      if (this.world.bodies.length) this.kick();
     }
   }
 
-  private clearCursor() {
-    document.documentElement.classList.remove("laser-dragging", "laser-grabbable");
+  private setCursor(cursor: "default" | "grabbable" | "dragging") {
+    const classes = document.documentElement.classList;
+    classes.toggle("laser-grabbable", cursor === "grabbable");
+    classes.toggle("laser-dragging", cursor === "dragging");
   }
 
   private bindPointer(signal: AbortSignal) {
-    const rootClasses = document.documentElement.classList;
-    const isInteractive = () => this.homingSnapshot === null;
+    const isInteractive = () => this.mode.kind !== "homing";
 
     window.addEventListener(
       "pointerdown",
@@ -126,7 +124,7 @@ export class Physics {
         if (!hit) return;
         event.preventDefault();
         this.world.startDrag(hit.body, hit.anchor, event.pointerId, { x: event.clientX, y: event.clientY });
-        rootClasses.add("laser-dragging");
+        this.setCursor("dragging");
         this.kick();
       },
       { passive: false, signal },
@@ -141,14 +139,18 @@ export class Physics {
           this.world.bodies.length > 0 &&
           isInteractive() &&
           this.world.pick(event.clientX, event.clientY) !== null;
-        rootClasses.toggle("laser-grabbable", grabbable);
+        this.setCursor(grabbable ? "grabbable" : "default");
       },
       { signal },
     );
 
     const release = (event: PointerEvent) => {
       if (!this.world.endDrag(event.pointerId)) return;
-      rootClasses.remove("laser-dragging");
+      const hovering =
+        event.pointerType === "mouse" &&
+        isInteractive() &&
+        this.world.pick(event.clientX, event.clientY) !== null;
+      this.setCursor(hovering ? "grabbable" : "default");
       this.kick();
     };
     window.addEventListener("pointerup", release, { signal });
@@ -165,7 +167,7 @@ export class Physics {
       { passive: false, signal },
     );
 
-    signal.addEventListener("abort", () => this.clearCursor(), { once: true });
+    signal.addEventListener("abort", () => this.setCursor("default"), { once: true });
   }
 
   private paintBodies() {
