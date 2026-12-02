@@ -20,8 +20,8 @@ export interface LaserData {
   h: number;
   /** One entry per glyph, each a list of closed contours as SVG path data. */
   glyphs: string[][];
-  /** Signature strokes (open polylines), flat [x0, y0, x1, y1, ...] in the same units. */
-  sig: number[][];
+  /** The signature: one continuous open stroke, flat [x0, y0, x1, y1, ...], same units. */
+  sig: number[];
 }
 
 interface Pt {
@@ -236,16 +236,17 @@ export function initLaser(root: HTMLElement) {
         };
       });
 
-    // Resting spot: just right of the name, level with its x-height-ish middle.
-    // Kept clear of the right edge so the carriage never clips.
+    // Resting spot: just right of the name and signature, level with the name's middle.
+    // If there's no room (narrow screens), it waits above the signature instead.
     const gap = clamp(sb.height * 0.55, 44, 90);
-    parkA = {
-      x: Math.min(ox + sb.width + gap, W - 40),
-      y: oy + sb.height * 0.55,
-    };
+    const right = ox + sb.width + gap;
+    parkA =
+      right <= W - 40
+        ? { x: right, y: oy + sb.height * 0.55 }
+        : { x: W - 40, y: Math.max(CARRIAGE_H / 2 + 8, oy - CARRIAGE_H / 2 - 12) };
 
     // Signature strokes: into header px, resampled evenly for smooth timing.
-    sigs = (data.sig ?? []).map((flat) => {
+    sigs = (data.sig?.length ? [data.sig] : []).map((flat) => {
       const raw: Pt[] = [];
       for (let i = 0; i + 1 < flat.length; i += 2) raw.push({ x: flat[i] * s + ox, y: flat[i + 1] * s + oy });
       const out: Pt[] = [raw[0]];
@@ -309,7 +310,7 @@ export function initLaser(root: HTMLElement) {
     // Then the signature, in writing order: quick line work.
     for (const pts of sigs) {
       if (pts.length < 2) continue;
-      const times = cutTimes(pts, false, SIG_FEED);
+      const times = cutTimes(pts, false, SIG_FEED, 0.45);
       const seg = {
         kind: "cut" as const,
         t0: 0,
@@ -354,10 +355,11 @@ export function initLaser(root: HTMLElement) {
    * Cumulative time to reach each point at `feed` px/s, slowing into corners like a real
    * motion controller. `closed` paths wrap around when measuring the corner angle.
    */
-  function cutTimes(pts: Pt[], closed: boolean, feed: number) {
-    const times = [0];
+  function cutTimes(pts: Pt[], closed: boolean, feed: number, slowdown = 0.72) {
     const n = closed ? pts.length - 1 : pts.length;
     const at = (i: number) => (closed ? pts[((i % n) + n) % n] : pts[clamp(i, 0, n - 1)]);
+    // Speed factor per point from the local turning angle...
+    const f: number[] = [1];
     for (let i = 1; i < pts.length; i++) {
       const a = at(i - 3),
         b = at(i),
@@ -369,8 +371,20 @@ export function initLaser(root: HTMLElement) {
       const ang = Math.acos(
         clamp((v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y) || 1), -1, 1),
       );
-      const f = 1 - 0.72 * smoothstep(0.2, 1.7, ang); // slow into corners
-      times.push(times[i - 1] + dist(pts[i - 1], pts[i]) / (feed * f));
+      f.push(1 - slowdown * smoothstep(0.2, 1.7, ang)); // slow into corners
+    }
+    // ...eased over a window, so the head decelerates and accelerates smoothly rather
+    // than jumping between speeds.
+    const R = 6;
+    const times = [0];
+    for (let i = 1; i < pts.length; i++) {
+      let sum = 0,
+        cnt = 0;
+      for (let j = Math.max(0, i - R); j <= Math.min(pts.length - 1, i + R); j++) {
+        sum += f[j];
+        cnt++;
+      }
+      times.push(times[i - 1] + dist(pts[i - 1], pts[i]) / (feed * (sum / cnt)));
     }
     return times;
   }
