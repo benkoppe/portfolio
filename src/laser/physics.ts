@@ -118,7 +118,13 @@ const MAX_SUBSTEPS = 64;
  */
 const MAX_SUBSTEP_TRAVEL = 1;
 const SPIN_KEPT_PER_S = 0.998 ** 180;
-const DRAG_SPIN_KEPT_PER_S = 0.96 ** 180;
+/**
+ * Air resistance on a held letter's swing about the grabbed point, slowing it by
+ * (SWING_DAMPING + SWING_DRAG * |spin|) * spin per second, so fast whirls die quickly and gentle
+ * swings linger.
+ */
+const SWING_DAMPING = 3.5;
+const SWING_DRAG = 2;
 const ITERATIONS = 10;
 const SLOP = 0.4;
 const BETA = 0.22;
@@ -460,10 +466,11 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
   }
 
   /**
-   * Moves the grabbed point to `target` by the end of the substep. The move is capped like any
-   * other substep, so a letter blocked by another pushes against it instead of jumping through.
+   * The cursor holds the letter by a pin at the grabbed point, which moves to `target` by the end
+   * of the substep. The move is capped like any other substep, so a letter blocked by another
+   * pushes against it instead of jumping through.
    */
-  function mouse(dt: number, target: Pt | null) {
+  function pin(dt: number, target: Pt | null) {
     if (!drag || !target) return;
     const b = drag.body;
     wake(b);
@@ -471,6 +478,13 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     const s = Math.sin(b.angle);
     const rx = c * drag.anchor.x - s * drag.anchor.y;
     const ry = s * drag.anchor.x + c * drag.anchor.y;
+    const vpx = b.vx - b.spin * ry;
+    const vpy = b.vy + b.spin * rx;
+    // Slow the swing about the pin, keeping the pin's velocity. Slowing the spin about the centre
+    // would move the pin, and the pin would put the spin straight back.
+    b.spin /= 1 + dt * (SWING_DAMPING + SWING_DRAG * Math.abs(b.spin));
+    b.vx = vpx + b.spin * ry;
+    b.vy = vpy - b.spin * rx;
     let ex = b.x + rx - target.x;
     let ey = b.y + ry - target.y;
     const gap = Math.hypot(ex, ey);
@@ -479,8 +493,6 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
       ex *= reach / gap;
       ey *= reach / gap;
     }
-    const vpx = b.vx - b.spin * ry;
-    const vpy = b.vy + b.spin * rx;
     const k11 = b.shape.invMass + b.shape.invInertia * ry * ry;
     const k12 = -b.shape.invInertia * rx * ry;
     const k22 = b.shape.invMass + b.shape.invInertia * rx * rx;
@@ -492,7 +504,6 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     b.vx += px * b.shape.invMass;
     b.vy += py * b.shape.invMass;
     b.spin += b.shape.invInertia * (rx * py - ry * px);
-    b.spin *= DRAG_SPIN_KEPT_PER_S ** dt;
   }
 
   function step(dt: number, dragTarget: Pt | null) {
@@ -501,7 +512,7 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
       b.vy += GRAVITY * dt;
       b.spin *= SPIN_KEPT_PER_S ** dt;
     }
-    mouse(dt, dragTarget);
+    pin(dt, dragTarget);
     const cs: Contact[] = [];
     for (const b of bodies) {
       if (b.asleep) continue;
