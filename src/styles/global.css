@@ -86,10 +86,26 @@ a:hover {
   font-variant-numeric: tabular-nums;
 }
 
-.links {
+.socials {
   display: flex;
-  gap: 1.25rem;
+  gap: 1.5rem;
+  list-style: none;
   margin: 0;
+  padding: 0;
+}
+.socials a {
+  display: block;
+  color: #000;
+  transition: opacity 0.15s;
+}
+.socials a:hover {
+  opacity: 0.6;
+}
+.socials svg {
+  display: block;
+  width: 1.375rem;
+  height: 1.375rem;
+  fill: currentColor;
 }
 
 .laser-physics {
