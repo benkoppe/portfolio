@@ -11,9 +11,18 @@ import opentype from "opentype.js";
 interface Props {
   name: string;
   font?: string;
+  /** Signed under the name in single-line script, as one continuous cut line. */
+  signature?: string;
+  /** A single-line (stroke) SVG font, e.g. the EMS fonts from Evil Mad Scientist. */
+  signatureFont?: string;
 }
 
-const { name, font = "src/assets/fonts/DMSerifDisplay-Regular.ttf" } = Astro.props;
+const {
+  name,
+  font = "src/assets/fonts/DMSerifDisplay-Regular.ttf",
+  signature,
+  signatureFont = "src/assets/fonts/EMSBrush.svg",
+} = Astro.props;
 
 const buf = readFileSync(resolve(process.cwd(), font));
 const parsed = opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -52,16 +61,100 @@ for (const p of glyphPaths) {
   if (contours.length) glyphs.push(contours);
 }
 
-const data = { w: r(maxX - minX), h: r(maxY - minY), glyphs };
+const W = maxX - minX,
+  H = maxY - minY;
+
+/**
+ * The signature: laid out from a single-line SVG font (polylines), smoothed, sized
+ * relative to the name, tilted up and tucked under the name's right edge. Everything is
+ * in the name's coordinate space, so the browser only receives finished stroke points.
+ */
+const SIG_SIZE = 0.25; // signature em, as a fraction of the name's em
+const SIG_TILT = (-8 * Math.PI) / 180; // rising to the right
+const SIG_GAP = 0.05; // gap below the name, as a fraction of its height
+
+type P = [number, number];
+let sigStrokes: number[][] = [];
+let sigBottom = H;
+if (signature) {
+  const src = readFileSync(resolve(process.cwd(), signatureFont), "utf8");
+  const glyphMap = new Map<string, { adv: number; d: string }>();
+  for (const m of src.matchAll(/<glyph\b([^>]*)\/?>/g)) {
+    const u = /unicode="([^"]*)"/.exec(m[1])?.[1];
+    if (u)
+      glyphMap.set(u, {
+        adv: +(/horiz-adv-x="([^"]*)"/.exec(m[1])?.[1] ?? 0),
+        d: /\sd="([^"]*)"/.exec(m[1])?.[1] ?? "",
+      });
+  }
+  // SVG font glyphs are polylines (M/L only), y-up from the baseline.
+  const strokes: P[][] = [];
+  let x = 0;
+  for (const ch of signature) {
+    const g = glyphMap.get(ch);
+    if (!g) continue;
+    for (const part of g.d.split("M").slice(1)) {
+      const nums = part
+        .split(/[\sL,]+/)
+        .filter(Boolean)
+        .map(Number);
+      const pts: P[] = [];
+      for (let i = 0; i + 1 < nums.length; i += 2) pts.push([x + nums[i], -nums[i + 1]]);
+      if (pts.length > 1) strokes.push(pts);
+    }
+    x += g.adv;
+  }
+  // Chaikin smoothing turns the polylines into flowing curves (endpoints kept).
+  const chaikin = (pts: P[]) => {
+    const out: P[] = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i],
+        [bx, by] = pts[i + 1];
+      out.push(
+        [0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by],
+        [0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by],
+      );
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+  };
+  const cos = Math.cos(SIG_TILT),
+    sin = Math.sin(SIG_TILT);
+  const placed = strokes.map((s) =>
+    chaikin(chaikin(s)).map(([px, py]): P => {
+      const sx = px * SIG_SIZE,
+        sy = py * SIG_SIZE;
+      return [sx * cos - sy * sin, sx * sin + sy * cos];
+    }),
+  );
+  const all = placed.flat();
+  const bx1 = Math.max(...all.map((p) => p[0])),
+    by0 = Math.min(...all.map((p) => p[1]));
+  const dx = W - bx1, // right-aligned with the name
+    dy = H * (1 + SIG_GAP) - by0; // just below it
+  sigStrokes = placed.map((s) => s.flatMap(([px, py]) => [r(px + dx), r(py + dy)]));
+  sigBottom = Math.max(...all.map((p) => p[1] + dy));
+}
+
+const data = { w: r(W), h: r(H), glyphs, sig: sigStrokes };
+// Room reserved under the name for the signature, as a fraction of the name's height.
+const sigSpace = Math.max(0, sigBottom / H - 1);
 ---
 
 <header class="laser" data-laser>
   <div class="laser-col">
-    <h1 class="laser-slot" data-laser-slot style={`aspect-ratio: ${data.w} / ${data.h}`}>
+    <h1
+      class="laser-slot"
+      data-laser-slot
+      style={`aspect-ratio: ${data.w} / ${data.h}; --sig-space: ${sigSpace.toFixed(3)}`}
+    >
       <span class="sr-only">{name}</span>
       <!-- Static fallback (no JS): the finished cut-out. -->
       <svg class="laser-static" viewBox={`0 0 ${data.w} ${data.h}`} aria-hidden="true">
         <path d={glyphs.flat().join("")} fill-rule="evenodd"></path>
+        {sigStrokes.map((s) => (
+          <polyline points={s.join(" ")} fill="none" stroke="currentColor" stroke-width="5" />
+        ))}
       </svg>
     </h1>
   </div>
@@ -104,15 +197,18 @@ const data = { w: r(maxX - minX), h: r(maxY - minY), glyphs };
     padding: 0 1.5rem;
   }
   .laser-slot {
-    margin: 0;
-    height: clamp(5rem, 18vw, 8.5rem);
+    --slot-h: clamp(5rem, 18vw, 8.5rem);
+    margin: 0 0 calc(var(--slot-h) * var(--sig-space, 0));
+    height: var(--slot-h);
     max-width: 100%;
   }
   .laser-static {
     display: block;
     width: 100%;
     height: 100%;
+    overflow: visible; /* the signature sits below the name's box */
     fill: var(--under);
+    color: var(--under);
   }
   /* With JS the canvases take over. */
   :global(.js) .laser-static {

@@ -20,6 +20,8 @@ export interface LaserData {
   h: number;
   /** One entry per glyph, each a list of closed contours as SVG path data. */
   glyphs: string[][];
+  /** Signature strokes (open polylines), flat [x0, y0, x1, y1, ...] in the same units. */
+  sig: number[][];
 }
 
 interface Pt {
@@ -46,7 +48,16 @@ interface Piece {
 type Seg =
   | { kind: "travel"; t0: number; dur: number; a: Pt; b: Pt; ease: (x: number) => number }
   | { kind: "dwell"; t0: number; dur: number; p: Pt }
-  | { kind: "cut"; t0: number; dur: number; pts: Pt[]; times: number[]; drawnTo: number };
+  | {
+      kind: "cut";
+      t0: number;
+      dur: number;
+      pts: Pt[];
+      times: number[];
+      drawnTo: number;
+      /** Line work (the signature): a slightly wider kerf, nothing falls out. */
+      line?: boolean;
+    };
 
 interface Particle {
   x: number;
@@ -72,22 +83,14 @@ const SCORCH_OPACITY = 0.24; // matches .laser-scorch in LaserName.astro
 const RAIL_W = 22; // aluminium extrusion width
 const FX_BLEED = 160; // px the machine layer extends below the header (room for shadows)
 // Carriage plate around the head; a little taller than wide to fit the maker's mark below it.
-const CARRIAGE_L = 27;
-const CARRIAGE_R = 27;
-const CARRIAGE_H = 56;
-const LABEL = "KOPPE INC."; // tiny engraving under the head, legible once the machine lifts
-const LIFT = 0.9; // seconds for the machine to lift off the sheet when done
-const LIFT_SCALE = 1.3; // how much bigger it looks once lifted
+const CARRIAGE_W = 54;
+const CARRIAGE_H = 48;
+const SIG_FEED = 1500; // px/s: the signature is quick line work
+const SIG_PIERCE = 0.03;
 const SAMPLE_PX = 1.5; // contour sampling resolution in CSS px
 const DPR_CAP = 2;
 
 const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-/** Eases out with a small overshoot, then settles. */
-const easeOutBack = (x: number) => {
-  const c1 = 1.25,
-    c3 = c1 + 1;
-  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-};
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const smoothstep = (a: number, b: number, x: number) => {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -160,9 +163,7 @@ export function initLaser(root: HTMLElement) {
   let parkA: Pt = { x: 0, y: 0 };
   let startA: Pt = { x: 0, y: 0 }; // first cut point, where each run begins
   let headPos: Pt = { x: 0, y: 0 }; // where the machine was last drawn
-  let lift = 0; // 0 = on the sheet, 1 = lifted towards the viewer (can overshoot slightly)
-  let liftScale = LIFT_SCALE;
-  let outroEnd = 0; // when the head is back at rest and the lift begins
+  let sigs: Pt[][] = []; // signature strokes in header px, evenly resampled
   let particles: Particle[] = [];
   let raf = 0;
   let start = 0;
@@ -243,8 +244,26 @@ export function initLaser(root: HTMLElement) {
       y: oy + sb.height * 0.55,
     };
 
-    // Lifted, the carriage grows about the head; keep its nameplate on screen.
-    liftScale = clamp((W - 10 - parkA.x) / CARRIAGE_R, 1.15, LIFT_SCALE);
+    // Signature strokes: into header px, resampled evenly for smooth timing.
+    sigs = (data.sig ?? []).map((flat) => {
+      const raw: Pt[] = [];
+      for (let i = 0; i + 1 < flat.length; i += 2) raw.push({ x: flat[i] * s + ox, y: flat[i + 1] * s + oy });
+      const out: Pt[] = [raw[0]];
+      let carry = 0;
+      for (let i = 1; i < raw.length; i++) {
+        const a = raw[i - 1],
+          b = raw[i],
+          len = dist(a, b);
+        let d = SAMPLE_PX - carry;
+        while (d <= len) {
+          out.push({ x: a.x + ((b.x - a.x) * d) / len, y: a.y + ((b.y - a.y) * d) / len });
+          d += SAMPLE_PX;
+        }
+        carry = len - (d - SAMPLE_PX);
+      }
+      out.push(raw[raw.length - 1]);
+      return out;
+    });
 
     plan();
   }
@@ -257,7 +276,7 @@ export function initLaser(root: HTMLElement) {
     let t = 0;
 
     // Per-point cut timings at unit feed; scaled to CUT_TIME afterwards.
-    const cuts: { seg: Extract<Seg, { kind: "cut" }>; contour: Contour }[] = [];
+    const cuts: { seg: Extract<Seg, { kind: "cut" }>; contour: Contour | null }[] = [];
 
     const glyphCount = data.glyphs.length;
     for (let g = 0; g < glyphCount; g++) {
@@ -279,30 +298,29 @@ export function initLaser(root: HTMLElement) {
           const pts = [...c.pts.slice(bestI), ...c.pts.slice(0, bestI)];
           pts.push(pts[0]);
 
-          const times = [0];
-          const n = pts.length - 1;
-          for (let i = 1; i < pts.length; i++) {
-            const a = pts[(i - 3 + n) % n],
-              b = pts[i % n],
-              cc = pts[(i + 3) % n];
-            const v1x = b.x - a.x,
-              v1y = b.y - a.y,
-              v2x = cc.x - b.x,
-              v2y = cc.y - b.y;
-            const ang = Math.acos(
-              clamp((v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y) || 1), -1, 1),
-            );
-            const f = 1 - 0.72 * smoothstep(0.2, 1.7, ang); // slow into corners
-            times.push(times[i - 1] + dist(pts[i - 1], pts[i]) / f);
-          }
-          const seg = { kind: "cut" as const, t0: 0, dur: times[n], pts, times, drawnTo: 0 };
+          const times = cutTimes(pts, true, FEED);
+          const seg = { kind: "cut" as const, t0: 0, dur: times[times.length - 1], pts, times, drawnTo: 0 };
           cuts.push({ seg, contour: c });
           pos = pts[0];
         }
       }
     }
 
-    const k = 1 / FEED;
+    // Then the signature, in writing order: quick line work.
+    for (const pts of sigs) {
+      if (pts.length < 2) continue;
+      const times = cutTimes(pts, false, SIG_FEED);
+      const seg = {
+        kind: "cut" as const,
+        t0: 0,
+        dur: times[times.length - 1],
+        pts,
+        times,
+        drawnTo: 0,
+        line: true,
+      };
+      cuts.push({ seg, contour: null });
+    }
 
     // The head starts sitting on the first cut point, holds for a beat, then fires.
     startA = cuts[0]?.seg.pts[0] ?? parkA;
@@ -310,16 +328,15 @@ export function initLaser(root: HTMLElement) {
     segs.push({ kind: "travel", t0: 0, dur: HOLD, a: startA, b: startA, ease: easeInOut });
     t = HOLD;
     for (const { seg, contour } of cuts) {
-      seg.times = seg.times.map((x) => x * k);
-      seg.dur = seg.times[seg.times.length - 1];
       const target = seg.pts[0];
       if (target !== pos) {
         const dur = TRAVEL_MIN + dist(pos, target) / TRAVEL_SPEED;
         segs.push({ kind: "travel", t0: t, dur, a: pos, b: target, ease: easeInOut });
         t += dur;
       }
-      segs.push({ kind: "dwell", t0: t, dur: PIERCE, p: target });
-      t += PIERCE;
+      const pierce = seg.line ? SIG_PIERCE : PIERCE;
+      segs.push({ kind: "dwell", t0: t, dur: pierce, p: target });
+      t += pierce;
       seg.t0 = t;
       segs.push(seg);
       t += seg.dur;
@@ -330,8 +347,32 @@ export function initLaser(root: HTMLElement) {
     // Return to rest beside the name.
     segs.push({ kind: "travel", t0: t, dur: OUTRO, a: pos, b: parkA, ease: easeInOut });
     t += OUTRO;
-    outroEnd = t;
-    total = t + LIFT; // then it lifts off the sheet
+    total = t;
+  }
+
+  /**
+   * Cumulative time to reach each point at `feed` px/s, slowing into corners like a real
+   * motion controller. `closed` paths wrap around when measuring the corner angle.
+   */
+  function cutTimes(pts: Pt[], closed: boolean, feed: number) {
+    const times = [0];
+    const n = closed ? pts.length - 1 : pts.length;
+    const at = (i: number) => (closed ? pts[((i % n) + n) % n] : pts[clamp(i, 0, n - 1)]);
+    for (let i = 1; i < pts.length; i++) {
+      const a = at(i - 3),
+        b = at(i),
+        c = at(i + 3);
+      const v1x = b.x - a.x,
+        v1y = b.y - a.y,
+        v2x = c.x - b.x,
+        v2y = c.y - b.y;
+      const ang = Math.acos(
+        clamp((v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y) || 1), -1, 1),
+      );
+      const f = 1 - 0.72 * smoothstep(0.2, 1.7, ang); // slow into corners
+      times.push(times[i - 1] + dist(pts[i - 1], pts[i]) / (feed * f));
+    }
+    return times;
   }
 
   // ── Drawing helpers ──────────────────────────────────────────────────────
@@ -352,11 +393,12 @@ export function initLaser(root: HTMLElement) {
     return { p: { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }, i: lo };
   }
 
-  function strokeMarks(points: Pt[]) {
+  /** Burn marks along a cut. Line work (the signature) is a slightly wider through-cut. */
+  function strokeMarks(points: Pt[], line = false) {
     if (points.length < 2) return;
     for (const [ctx, width, color] of [
-      [scorch, 7, "#5a3418"],
-      [kerf, 1.1, colors.under],
+      [scorch, line ? 4.5 : 7, "#5a3418"],
+      [kerf, line ? 1.7 : 1.1, colors.under],
     ] as const) {
       ctx.lineWidth = width;
       ctx.lineCap = "round";
@@ -376,7 +418,7 @@ export function initLaser(root: HTMLElement) {
     const pts = [a.p];
     for (let i = a.i + 1; i <= b.i; i++) pts.push(seg.pts[i]);
     pts.push(b.p);
-    strokeMarks(pts);
+    strokeMarks(pts, seg.line);
     seg.drawnTo = upTo;
   }
 
@@ -551,8 +593,7 @@ export function initLaser(root: HTMLElement) {
       fx.fill();
     }
 
-    const l = t > outroEnd ? easeOutBack(clamp((t - outroEnd) / LIFT, 0, 1)) : 0;
-    drawMachine(p, on, head.pierce, l);
+    drawMachine(p, on, head.pierce);
   }
 
   /** Brushed-aluminium texture, generated once. */
@@ -585,7 +626,7 @@ export function initLaser(root: HTMLElement) {
     fx.rotate(angle);
     // shadow offsets are in screen space, so the light stays consistent
     fx.save();
-    liftShadow(0.2, 24, 12, 18);
+    partShadow(0.2, 24, 12, 18);
     fx.fillStyle = "#d4d2cd";
     fx.fillRect(0, -bh / 2, len, bh);
     fx.restore();
@@ -619,14 +660,13 @@ export function initLaser(root: HTMLElement) {
     if (!done) return physics.setObstacles([]);
     const rb = root.getBoundingClientRect();
     const p = { x: headPos.x + rb.left, y: headPos.y + rb.top };
-    const sc = machineScale();
-    const rail = (RAIL_W / 2) * sc;
+    const rail = RAIL_W / 2;
     physics.setObstacles([
       {
-        x0: p.x - CARRIAGE_L * sc,
-        y0: p.y - (CARRIAGE_H / 2) * sc,
-        x1: p.x + CARRIAGE_R * sc,
-        y1: p.y + (CARRIAGE_H / 2) * sc,
+        x0: p.x - CARRIAGE_W / 2,
+        y0: p.y - CARRIAGE_H / 2,
+        x1: p.x + CARRIAGE_W / 2,
+        y1: p.y + CARRIAGE_H / 2,
       },
       // The rails run on forever (up and to the right), so the whole quadrant they enclose
       // is unreachable: one solid region from the vertical rail rightwards, from the
@@ -636,44 +676,29 @@ export function initLaser(root: HTMLElement) {
     ]);
   }
 
-  /** Apparent size of the machine: it grows as it lifts towards the viewer. */
-  const machineScale = () => 1 + (liftScale - 1) * lift;
-
-  /**
-   * Shadow for a machine part. The higher it's lifted, the further and softer its shadow
-   * falls (light from the top-left). Shadow offsets ignore the canvas transform, so they
-   * stay consistent while the machine is scaled.
-   */
-  function liftShadow(alpha: number, blur: number, ox: number, oy: number) {
-    const k = 1 + 0.9 * Math.max(0, lift);
-    fx.shadowColor = `rgba(40,30,20,${(alpha * (1 - 0.3 * Math.min(1, lift))).toFixed(3)})`;
-    fx.shadowBlur = blur * k;
-    fx.shadowOffsetX = ox * k;
-    fx.shadowOffsetY = oy * k;
+  /** Soft shadow for a machine part; light from the top-left, so it falls down-right. */
+  function partShadow(alpha: number, blur: number, ox: number, oy: number) {
+    fx.shadowColor = `rgba(40,30,20,${alpha})`;
+    fx.shadowBlur = blur;
+    fx.shadowOffsetX = ox;
+    fx.shadowOffsetY = oy;
   }
 
-  function drawMachine(p: Pt, on: boolean, pierce: number, lifted = 0) {
+  function drawMachine(p: Pt, on: boolean, pierce: number) {
     headPos = p;
-    lift = lifted;
     syncObstacles();
-    // Lifting = scaling about the head (it rises straight up towards the viewer).
-    const sc = machineScale();
-    fx.save();
-    fx.translate(p.x, p.y);
-    fx.scale(sc, sc);
-    fx.translate(-p.x, -p.y);
     // Light comes from the top-left, so everything casts down-right.
     // ── Two aluminium extrusions meeting at the carriage: one up, one right ──
-    drawRail(p, -Math.PI / 2, (p.y + 60) / sc); // vertical arm, up and off the top
-    drawRail(p, 0, (W - p.x + 60) / sc); // horizontal arm, out to the right
+    drawRail(p, -Math.PI / 2, p.y + 60); // vertical arm, up and off the top
+    drawRail(p, 0, W - p.x + 60); // horizontal arm, out to the right
 
-    // ── Carriage plate riding on the gantry, with a nameplate section ──
-    const cw = CARRIAGE_L + CARRIAGE_R,
+    // ── Carriage plate riding on the gantry ──
+    const cw = CARRIAGE_W,
       ch = CARRIAGE_H;
-    const cx = p.x - CARRIAGE_L,
+    const cx = p.x - cw / 2,
       cy = p.y - ch / 2;
     fx.save();
-    liftShadow(0.28, 14, 7, 11);
+    partShadow(0.28, 14, 7, 11);
     fx.fillStyle = "#dddbd6";
     fx.beginPath();
     fx.roundRect(cx, cy, cw, ch, 4);
@@ -723,24 +748,10 @@ export function initLaser(root: HTMLElement) {
       fx.fill();
     }
 
-    // Maker's mark: tiny engraved lettering in the strip below the head.
-    const ty = p.y + (15 + ch / 2) / 2;
-    fx.save();
-    fx.font = '600 4.3px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
-    fx.textAlign = "center";
-    fx.textBaseline = "middle";
-    if ("letterSpacing" in fx)
-      (fx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0.35px";
-    fx.fillStyle = "rgba(255,255,255,0.7)"; // lit lower edge of the engraving
-    fx.fillText(LABEL, p.x, ty + 0.4);
-    fx.fillStyle = "rgba(40,36,32,0.75)";
-    fx.fillText(LABEL, p.x, ty);
-    fx.restore();
-
     // ── Laser head: black anodised tube with a brass nozzle ──
     const R = 15;
     fx.save();
-    liftShadow(0.38, 12, 10, 15);
+    partShadow(0.38, 12, 10, 15);
     const hg = fx.createRadialGradient(p.x - 5, p.y - 6, 1, p.x, p.y, R);
     hg.addColorStop(0, "#4d4c4a");
     hg.addColorStop(0.7, "#262524");
@@ -801,7 +812,6 @@ export function initLaser(root: HTMLElement) {
       fx.fill();
       fx.restore();
     }
-    fx.restore(); // machine scale
   }
 
   // ── Loop ────────────────────────────────────────────────────────────────
@@ -832,13 +842,14 @@ export function initLaser(root: HTMLElement) {
     done = true;
     particles = [];
     fx.clearRect(0, 0, W, H + FX_BLEED);
-    drawMachine(parkA, false, 0, 1); // parked beside the name, lifted off the sheet
+    drawMachine(parkA, false, 0); // the machine stays, parked beside the name
     root.classList.add("laser-done");
   }
 
   function renderFinal() {
     resetSurfaces();
     for (const c of contours) strokeMarks([...c.pts, c.pts[0]]);
+    for (const pts of sigs) strokeMarks(pts, true);
     piecesList.forEach(punch);
     finish();
   }
@@ -852,7 +863,7 @@ export function initLaser(root: HTMLElement) {
     root.classList.remove("laser-done");
     root.classList.add("laser-ready");
     if (reduced) return renderFinal();
-    drawMachine(startA, false, 0, 0); // no blank frame before the first tick
+    drawMachine(startA, false, 0); // no blank frame before the first tick
     start = performance.now();
     lastT = 0;
     raf = requestAnimationFrame(frame);
@@ -892,7 +903,6 @@ export function initLaser(root: HTMLElement) {
       return { x: rb.left, y: rb.top };
     });
     const from = headPos;
-    const fromLift = lift; // it settles back down onto the sheet on the way
     const t0 = performance.now();
     const step = (now: number) => {
       const a = clamp((now - t0) / 1000 / slow / RESET, 0, 1);
@@ -902,12 +912,7 @@ export function initLaser(root: HTMLElement) {
       const heal = 1 - smoothstep(HOME_FLIGHT, 1, a);
       underC.style.opacity = kerfC.style.opacity = String(heal);
       scorchC.style.opacity = String(SCORCH_OPACITY * heal);
-      drawMachine(
-        { x: from.x + (startA.x - from.x) * e, y: from.y + (startA.y - from.y) * e },
-        false,
-        0,
-        fromLift * (1 - e),
-      );
+      drawMachine({ x: from.x + (startA.x - from.x) * e, y: from.y + (startA.y - from.y) * e }, false, 0);
       if (a < 1) raf = requestAnimationFrame(step);
       else {
         physics.clear();
