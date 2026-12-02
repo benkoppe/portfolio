@@ -13,7 +13,8 @@ import "../styles/global.css";
 
 const name = "Ben";
 
-const title = "Ben Koppe • thekoppe.com";
+const title = "Ben Koppe";
+const shareTitle = "Ben Koppe • thekoppe.com";
 const description =
   "Software engineer in the Bay Area, working at Luminary as a Sutter Hill Ventures Codepoint Fellow.";
 const pageUrl = new URL("/", Astro.site);
@@ -130,7 +131,7 @@ const socials = [
     <meta name="theme-color" content="#f0e5d1" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="thekoppe.com" />
-    <meta property="og:title" content={title} />
+    <meta property="og:title" content={shareTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={pageUrl} />
     <meta property="og:image" content={shareImage} />
