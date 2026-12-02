@@ -72,7 +72,10 @@ const data = { w: r(maxX - minX), h: r(maxY - minY), glyphs };
   .laser {
     position: relative;
     padding: clamp(4rem, 12vh, 8rem) 0 clamp(2rem, 6vh, 3.5rem);
-    overflow: hidden;
+    /* Clip sideways (rails run off the right edge) but let the machine's
+       shadows spill below the header. */
+    overflow-x: clip;
+    overflow-y: visible;
   }
   .laser :global(.laser-layer) {
     position: absolute;

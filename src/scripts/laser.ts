@@ -69,6 +69,7 @@ const OUTRO = 0.8;
 const TRAIL = 0.16; // seconds of glowing trail behind the beam
 const RESET = 0.9; // replay: letters fly back into their holes while the head returns to the start
 const RAIL_W = 22; // aluminium extrusion width
+const FX_BLEED = 160; // px the machine layer extends below the header (room for shadows)
 const CARRIAGE_W = 54;
 const CARRIAGE_H = 48;
 const SAMPLE_PX = 1.5; // contour sampling resolution in CSS px
@@ -162,6 +163,10 @@ export function initLaser(root: HTMLElement) {
       c.width = Math.round(W * dpr);
       c.height = Math.round(H * dpr);
     }
+    // The machine's layer bleeds below the header so its soft shadows fade out
+    // naturally instead of being chopped off at the header's bottom edge.
+    fxC.height = Math.round((H + FX_BLEED) * dpr);
+    fxC.style.height = `${H + FX_BLEED}px`;
     for (const ctx of [under, paper, scorch, kerf, fx]) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     physStep = clamp(sb.height / 24, 3.5, 8);
 
@@ -369,7 +374,8 @@ export function initLaser(root: HTMLElement) {
   }
 
   function resetSurfaces() {
-    for (const ctx of [under, paper, scorch, kerf, fx]) ctx.clearRect(0, 0, W, H);
+    for (const ctx of [under, paper, scorch, kerf]) ctx.clearRect(0, 0, W, H);
+    fx.clearRect(0, 0, W, H + FX_BLEED);
     paper.fillStyle = colors.paper;
     paper.fillRect(0, 0, W, H);
   }
@@ -398,7 +404,7 @@ export function initLaser(root: HTMLElement) {
   }
 
   function drawFx(t: number, dt: number) {
-    fx.clearRect(0, 0, W, H);
+    fx.clearRect(0, 0, W, H + FX_BLEED);
     const head = headAt(t);
     const { p, on } = head;
 
@@ -732,7 +738,7 @@ export function initLaser(root: HTMLElement) {
   function finish() {
     done = true;
     particles = [];
-    fx.clearRect(0, 0, W, H);
+    fx.clearRect(0, 0, W, H + FX_BLEED);
     drawMachine(parkA, false, 0); // the machine stays, parked beside the name
     root.classList.add("laser-done");
   }
@@ -797,7 +803,7 @@ export function initLaser(root: HTMLElement) {
     const step = (now: number) => {
       const a = clamp((now - t0) / 1000 / slow / RESET, 0, 1);
       const e = easeInOut(a);
-      fx.clearRect(0, 0, W, H);
+      fx.clearRect(0, 0, W, H + FX_BLEED);
       // As the letters seat, the scorch, kerf lines and seams heal back into fresh page.
       fx.globalAlpha = smoothstep(HOME_FLIGHT, 1, a);
       fx.fillStyle = colors.paper;
