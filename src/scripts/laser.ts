@@ -3,7 +3,7 @@
  *
  * Layers (bottom → top):
  *   under   – the holes: the dark bed below the sheet, with inner shadows. Everywhere
- *             else is transparent, so the page itself (a procedural wood texture) shows.
+ *             else is transparent, so the page itself (the sheet of wood) shows.
  *   scorch  – faint brown burn halo along cuts (CSS blur + opacity)
  *   kerf    – the thin cut line
  *   fx      – laser glow, trail, sparks, smoke, gantry + head
@@ -13,7 +13,6 @@
  */
 
 import { createPhysics, HOME_FLIGHT, type Physics } from "./physics";
-import { applyWoodBackground, makeWood } from "./wood";
 
 export interface LaserData {
   /** Layout box in font units (1000 = 1em). */
@@ -127,11 +126,6 @@ export function initLaser(root: HTMLElement) {
   };
   // Cut edges in wood come out charred.
   const physics: Physics = createPhysics({ fill: colors.wood, edge: "rgba(52,30,14,0.85)" });
-  // The page is a sheet of light wood; letters cut from it carry its grain.
-  makeWood().then((tile) => {
-    applyWoodBackground(tile);
-    physics.setTexture(tile);
-  });
   let physStep = 6; // collision-circle spacing, scales with the name's size
 
   const params = new URLSearchParams(location.search);

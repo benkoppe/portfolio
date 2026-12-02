@@ -1,5 +1,5 @@
 :root {
-  --wood: #f0e5d1; /* base of the procedural wood texture (wood.ts) */
+  --wood: #f0e5d1; /* the sheet being cut */
   --under: #1f1a15; /* the machine bed, seen through the cuts */
   --ink: #2a2017;
   --muted: #7d6a55;
@@ -24,23 +24,6 @@ html {
 
 body {
   margin: 0;
-  position: relative;
-  min-height: 100vh;
-}
-
-/* The wood grain, in document coordinates (it scrolls with the page). Generated in
-   wood.ts and faded in once ready; until then the flat --wood colour shows. */
-.wood-bg {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-repeat: repeat;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.6s ease;
-}
-.wood-bg.ready {
-  opacity: 1;
 }
 
 .col {
