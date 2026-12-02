@@ -45,7 +45,7 @@ interface DragState {
 }
 
 const SIM = {
-  gravity: 2600,
+  gravity: 2100,
   maxSpeed: 4000,
   minSubsteps: 3,
   maxSubsteps: 64,

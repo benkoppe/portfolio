@@ -24,7 +24,7 @@ const SOLVER = {
   slop: 0.4,
   beta: 0.22,
   maxBias: 400,
-  restitution: 0.18,
+  restitution: 0.24,
   bounceSpeed: 80,
   friction: 0.55,
 };
