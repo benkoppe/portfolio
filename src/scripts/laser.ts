@@ -343,7 +343,9 @@ export function initLaser(root: HTMLElement) {
       t += seg.dur;
       const piece = piecesList.find((p) => p.outer === contour);
       if (piece) piece.dropAt = t;
-      pos = target;
+      // Carry on from where the cut ended: outlines close on their start, but open strokes
+      // (the signature) finish somewhere else.
+      pos = seg.pts[seg.pts.length - 1];
     }
     // Return to rest beside the name.
     segs.push({ kind: "travel", t0: t, dur: OUTRO, a: pos, b: parkA, ease: easeInOut });
