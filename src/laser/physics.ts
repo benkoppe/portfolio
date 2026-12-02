@@ -107,7 +107,16 @@ export interface Physics {
 }
 
 const GRAVITY = 2600;
-const SUBSTEPS = 3;
+const MIN_SUBSTEPS = 3;
+const MAX_SUBSTEPS = 64;
+/**
+ * The furthest a body may move in one substep, as a fraction of its circle radius. Collisions are
+ * only checked between substeps, so a faster body skips the thin band of circles along an outline
+ * and lodges inside the other letter, where nothing pushes it out.
+ */
+const MAX_SUBSTEP_TRAVEL = 1;
+const SPIN_KEPT_PER_S = 0.998 ** 180;
+const DRAG_SPIN_KEPT_PER_S = 0.96 ** 180;
 const ITERATIONS = 10;
 const SLOP = 0.4;
 const BETA = 0.22;
@@ -477,14 +486,14 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     b.vx += px * b.shape.invMass;
     b.vy += py * b.shape.invMass;
     b.spin += b.shape.invInertia * (rx * py - ry * px);
-    b.spin *= 0.96;
+    b.spin *= DRAG_SPIN_KEPT_PER_S ** dt;
   }
 
   function step(dt: number) {
     for (const b of bodies) {
       if (b.asleep) continue;
       b.vy += GRAVITY * dt;
-      b.spin *= 0.998;
+      b.spin *= SPIN_KEPT_PER_S ** dt;
     }
     mouse(dt);
     const cs: Contact[] = [];
@@ -574,10 +583,23 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     }
   }
 
+  function substepsFor(dt: number) {
+    let substeps = MIN_SUBSTEPS;
+    for (const b of bodies) {
+      if (b.asleep) continue;
+      const travel = (Math.hypot(b.vx, b.vy) + Math.abs(b.spin) * b.shape.bound) * dt;
+      substeps = Math.max(substeps, Math.ceil(travel / (MAX_SUBSTEP_TRAVEL * b.shape.radius)));
+    }
+    return Math.min(substeps, MAX_SUBSTEPS);
+  }
+
   function frame(now: number) {
     const dt = Math.min(1 / 30, (now - last) / 1000);
     last = now;
-    if (!homing && dt > 0) for (let i = 0; i < SUBSTEPS; i++) step(dt / SUBSTEPS);
+    if (!homing && dt > 0) {
+      const substeps = substepsFor(dt);
+      for (let i = 0; i < substeps; i++) step(dt / substeps);
+    }
     render(now);
     const homingActive = homing && now - homing.start < homing.dur;
     if (bodies.length && (drag || homingActive || bodies.some((b) => !b.asleep))) requestFrame();
