@@ -7,7 +7,12 @@
  *   scorch  – faint brown burn halo along cuts (CSS blur + opacity)
  *   kerf    – the thin cut line
  *   fx      – laser glow, trail, sparks, smoke, gantry + head
+ *
+ * Cut-out letters are handed to a small physics sim (physics.ts) that drops them
+ * to the bottom of the viewport, where they can be dragged and thrown.
  */
+
+import { createPhysics, type Physics } from "./physics";
 
 export interface LaserData {
   /** Layout box in font units (1000 = 1em). */
@@ -33,6 +38,7 @@ interface Piece {
   outer: Contour;
   holes: Contour[];
   path: Path2D;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
   dropAt: number;
   dropped: boolean;
 }
@@ -114,6 +120,8 @@ export function initLaser(root: HTMLElement) {
     paper: cssVar(root, "--paper", "#f3f0e8"),
     under: cssVar(root, "--under", "#1f1c19"),
   };
+  const physics: Physics = createPhysics({ paper: colors.paper, edge: "rgba(92,56,28,0.6)" });
+  let physStep = 6; // collision-circle spacing, scales with the name's size
 
   const params = new URLSearchParams(location.search);
   const slow = Number(params.get("slow")) || 1;
@@ -152,6 +160,7 @@ export function initLaser(root: HTMLElement) {
       c.height = Math.round(H * dpr);
     }
     for (const ctx of [under, paper, scorch, kerf, fx]) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    physStep = clamp(sb.height / 24, 3.5, 8);
 
     const s = sb.width / data.w;
     const ox = sb.left - rb.left;
@@ -190,10 +199,12 @@ export function initLaser(root: HTMLElement) {
         const path = new Path2D();
         path.addPath(outer.path);
         holes.forEach((h) => path.addPath(h.path));
+        const xs = outer.pts.map((p) => p.x), ys = outer.pts.map((p) => p.y);
         return {
           outer,
           holes,
           path,
+          bbox: { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) },
           dropAt: Infinity,
           dropped: false,
         };
@@ -687,6 +698,9 @@ export function initLaser(root: HTMLElement) {
       if (!p.dropped && t >= p.dropAt) {
         punch(p);
         p.dropped = true;
+        // The freed letter becomes a physical body, starting exactly where it was cut.
+        const rb = root.getBoundingClientRect();
+        physics.add(p.path, p.bbox, { x: rb.left, y: rb.top }, physStep);
       }
     }
     drawFx(t, dt);
@@ -749,6 +763,7 @@ export function initLaser(root: HTMLElement) {
   function replay() {
     if (reduced || !contours.length) return play();
     cancelAnimationFrame(raf);
+    physics.fadeOut(RESET * slow * 1000); // fallen letters fade with the name
     const from = headPos;
     const t0 = performance.now();
     const step = (now: number) => {
