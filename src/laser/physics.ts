@@ -76,6 +76,8 @@ interface Drag {
   /** The grabbed point, in the body's local frame. */
   readonly anchor: Pt;
   readonly pointerId: number;
+  /** Where the cursor was when the current frame began. */
+  from: Pt;
   target: Pt;
 }
 
@@ -130,7 +132,7 @@ const SLEEP_TIME = 0.6;
 /** The share of `home()` spent flying. The rest fades the shadow and the charred edge. */
 export const HOME_FLIGHT = 0.8;
 
-const GRAB_ERP = 0.3;
+const MAX_SPEED = 4000;
 
 const RING: [number, number][] = [
   [2, 0],
@@ -457,45 +459,49 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     apply(lt * tx, lt * ty);
   }
 
-  function mouse(dt: number) {
-    if (!drag) return;
+  /**
+   * Moves the grabbed point to `target` by the end of the substep. The move is capped like any
+   * other substep, so a letter blocked by another pushes against it instead of jumping through.
+   */
+  function mouse(dt: number, target: Pt | null) {
+    if (!drag || !target) return;
     const b = drag.body;
     wake(b);
     const c = Math.cos(b.angle);
     const s = Math.sin(b.angle);
     const rx = c * drag.anchor.x - s * drag.anchor.y;
     const ry = s * drag.anchor.x + c * drag.anchor.y;
-    const ex = b.x + rx - drag.target.x;
-    const ey = b.y + ry - drag.target.y;
+    let ex = b.x + rx - target.x;
+    let ey = b.y + ry - target.y;
+    const gap = Math.hypot(ex, ey);
+    const reach = MAX_SUBSTEP_TRAVEL * b.shape.radius;
+    if (gap > reach) {
+      ex *= reach / gap;
+      ey *= reach / gap;
+    }
     const vpx = b.vx - b.spin * ry;
     const vpy = b.vy + b.spin * rx;
     const k11 = b.shape.invMass + b.shape.invInertia * ry * ry;
     const k12 = -b.shape.invInertia * rx * ry;
     const k22 = b.shape.invMass + b.shape.invInertia * rx * rx;
     const det = k11 * k22 - k12 * k12 || 1;
-    const dvx = -vpx - (ex * GRAB_ERP) / dt;
-    const dvy = -vpy - (ey * GRAB_ERP) / dt;
-    let px = (k22 * dvx - k12 * dvy) / det;
-    let py = (-k12 * dvx + k11 * dvy) / det;
-    const maxImp = (dt * 60000) / b.shape.invMass;
-    const m = Math.hypot(px, py);
-    if (m > maxImp) {
-      px *= maxImp / m;
-      py *= maxImp / m;
-    }
+    const dvx = -vpx - ex / dt;
+    const dvy = -vpy - ey / dt;
+    const px = (k22 * dvx - k12 * dvy) / det;
+    const py = (-k12 * dvx + k11 * dvy) / det;
     b.vx += px * b.shape.invMass;
     b.vy += py * b.shape.invMass;
     b.spin += b.shape.invInertia * (rx * py - ry * px);
     b.spin *= DRAG_SPIN_KEPT_PER_S ** dt;
   }
 
-  function step(dt: number) {
+  function step(dt: number, dragTarget: Pt | null) {
     for (const b of bodies) {
       if (b.asleep) continue;
       b.vy += GRAVITY * dt;
       b.spin *= SPIN_KEPT_PER_S ** dt;
     }
-    mouse(dt);
+    mouse(dt, dragTarget);
     const cs: Contact[] = [];
     for (const b of bodies) {
       if (b.asleep) continue;
@@ -512,9 +518,10 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     for (const b of bodies) {
       if (b.asleep) continue;
       const sp = Math.hypot(b.vx, b.vy);
-      if (sp > 4000) {
-        b.vx *= 4000 / sp;
-        b.vy *= 4000 / sp;
+      // The held letter follows the cursor however fast it moves.
+      if (sp > MAX_SPEED && drag?.body !== b) {
+        b.vx *= MAX_SPEED / sp;
+        b.vy *= MAX_SPEED / sp;
       }
       b.x += b.vx * dt;
       b.y += b.vy * dt;
@@ -587,10 +594,17 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     let substeps = MIN_SUBSTEPS;
     for (const b of bodies) {
       if (b.asleep) continue;
-      const travel = (Math.hypot(b.vx, b.vy) + Math.abs(b.spin) * b.shape.bound) * dt;
+      let travel = (Math.hypot(b.vx, b.vy) + Math.abs(b.spin) * b.shape.bound) * dt;
+      if (drag?.body === b)
+        travel = Math.max(travel, Math.hypot(drag.target.x - drag.from.x, drag.target.y - drag.from.y));
       substeps = Math.max(substeps, Math.ceil(travel / (MAX_SUBSTEP_TRAVEL * b.shape.radius)));
     }
     return Math.min(substeps, MAX_SUBSTEPS);
+  }
+
+  /** Spreads the cursor's movement since the last frame evenly over the frame's substeps. */
+  function cursorAt({ from, target }: Drag, fraction: number): Pt {
+    return { x: from.x + (target.x - from.x) * fraction, y: from.y + (target.y - from.y) * fraction };
   }
 
   function frame(now: number) {
@@ -598,8 +612,9 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
     last = now;
     if (!homing && dt > 0) {
       const substeps = substepsFor(dt);
-      for (let i = 0; i < substeps; i++) step(dt / substeps);
+      for (let i = 0; i < substeps; i++) step(dt / substeps, drag && cursorAt(drag, (i + 1) / substeps));
     }
+    if (drag) drag.from = drag.target;
     render(now);
     const homingActive = homing && now - homing.start < homing.dur;
     if (bodies.length && (drag || homingActive || bodies.some((b) => !b.asleep))) requestFrame();
@@ -642,6 +657,7 @@ export function createPhysics({ ctx, colors, requestFrame, signal }: PhysicsOpti
         body: p.body,
         anchor: p.anchor,
         pointerId: e.pointerId,
+        from: { x: e.clientX, y: e.clientY },
         target: { x: e.clientX, y: e.clientY },
       };
       bodies.push(...bodies.splice(bodies.indexOf(p.body), 1));
